@@ -47,7 +47,9 @@ export interface TableLive {
 }
 
 /** Grand total, however this particular endpoint spelled it. */
-function orderTotal(o: LiveOrder): number {
+export function orderTotal(
+  o: Pick<LiveOrder, "grand_total" | "total_amount" | "service_charge" | "vat_amount">,
+): number {
   if (o.grand_total != null) return Number(o.grand_total) || 0;
   return (
     (Number(o.total_amount) || 0) +

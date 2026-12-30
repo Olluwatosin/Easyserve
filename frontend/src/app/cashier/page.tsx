@@ -6,7 +6,8 @@ import { useAuthStore } from "@/stores/auth";
 import AuthGuard from "@/components/AuthGuard";
 import { formatNGN, timeAgo } from "@/lib/utils";
 import { useVenueChannel } from "@/lib/venueChannel";
-import { ORDER_STATUS_LABEL, needsPayment } from "@/lib/orderStatus";
+import { needsPayment } from "@/lib/orderStatus";
+import { orderTotal } from "@/lib/tableLive";
 import {
   CreditCard,
   Banknote,
@@ -22,12 +23,23 @@ interface Order {
   total_amount: number;
   service_charge: number;
   vat_amount: number;
+  grand_total: number;
   id: string;
   status: string;
   table_label: string | null;
-  items: Array<{ id: string; name: string; quantity: number; price: number }>;
+  items: Array<{
+    id: string;
+    name: string;
+    quantity: number;
+    price: number;
+    status: string;
+  }>;
   created_at: string;
 }
+
+/** What the guest is paying for. Voided lines stay on the order for the audit
+ *  trail, but they are off the bill. */
+const billedItems = (o: Order) => o.items.filter((i) => i.status !== "cancelled");
 
 type PayMethod = "cash" | "card" | "transfer" | "mobile_wallet";
 
@@ -50,9 +62,10 @@ const METHODS: {
 function CashierContent() {
   const { user, logout } = useAuthStore();
   const [orders, setOrders] = useState<Order[]>([]);
-  const [selected, setSelected] = useState<Order | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [method, setMethod] = useState<PayMethod>("cash");
-  const [cashConfirmed, setCashConfirmed] = useState(false);
+  // Which bill, at which amount, the cashier ticked "cash received" for.
+  const [cashTickedFor, setCashTickedFor] = useState<string | null>(null);
   const [reference, setReference] = useState("");
   const [processing, setProcessing] = useState(false);
   const [done, setDone] = useState(false);
@@ -62,11 +75,7 @@ function CashierContent() {
   // its food cannot pay yet. Ready first, in the order they became ready.
   const readyToPay = orders.filter((o) => needsPayment(o.status));
   const stillServing = orders.filter((o) => !needsPayment(o.status));
-  const dueOf = (o: Order) =>
-    Number(o.total_amount ?? 0) +
-    Number(o.service_charge ?? 0) +
-    Number(o.vat_amount ?? 0);
-  const totalDue = readyToPay.reduce((sum, o) => sum + dueOf(o), 0);
+  const totalDue = readyToPay.reduce((sum, o) => sum + orderTotal(o), 0);
 
   function loadOrders() {
     api
@@ -97,9 +106,26 @@ function CashierContent() {
     loadOrders();
   }, []);
 
-  const total = selected
-    ? selected.items.reduce((s, i) => s + i.price * i.quantity, 0)
-    : 0;
+  // Looked up rather than kept as a copy: a table can add a round or have a
+  // drink voided while its bill is on screen, and the cashier has to be asking
+  // for what is owed now.
+  const selected = orders.find((o) => o.id === selectedId) ?? null;
+
+  // The server's figure, never one added up here from the items. It includes
+  // service charge and VAT and leaves out voided lines, and it is what the
+  // payment is checked against.
+  const total = selected ? orderTotal(selected) : 0;
+
+  // Tied to the bill and the amount, so ticking it for one table cannot carry
+  // over to the next, or to a total that has since changed.
+  const cashKey = selected ? `${selected.id}:${total}` : null;
+  const cashConfirmed = cashKey !== null && cashTickedFor === cashKey;
+
+  function select(id: string | null) {
+    setSelectedId(id);
+    setCashTickedFor(null);
+    setReference("");
+  }
 
   async function processPayment() {
     if (!selected) return;
@@ -126,19 +152,19 @@ function CashierContent() {
               transfer_reference: reference.trim() || undefined,
             };
       await api.post(endpoint, body);
+      // Cleared now rather than when the message goes, so a cashier who has
+      // already moved on to the next table does not have it closed on them.
       setDone(true);
-      setTimeout(() => {
-        setDone(false);
-        setSelected(null);
-        setCashConfirmed(false);
-        setReference("");
-        loadOrders();
-      }, 2400);
+      select(null);
+      loadOrders();
+      setTimeout(() => setDone(false), 2400);
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { detail?: string } } })?.response?.data
           ?.detail ?? "Payment failed";
       toast.error(msg);
+      // Usually the bill moved on: another round, or paid somewhere else.
+      loadOrders();
     } finally {
       setProcessing(false);
     }
@@ -250,16 +276,13 @@ function CashierContent() {
                   {group.label} ({group.rows.length})
                 </p>,
                 ...group.rows.map((order) => {
-              const orderTotal = order.items.reduce(
-                (s, i) => s + i.price * i.quantity,
-                0
-              );
-              const isSelected = selected?.id === order.id;
+              const items = billedItems(order);
+              const isSelected = selectedId === order.id;
               return (
                 <button
                   key={order.id}
                   onClick={() => {
-                    setSelected(order);
+                    if (!isSelected) select(order.id);
                     setDone(false);
                   }}
                   className="w-full rounded-2xl p-4 text-left transition-all"
@@ -287,8 +310,8 @@ function CashierContent() {
                         className="text-xs mt-0.5"
                         style={{ color: "var(--muted)" }}
                       >
-                        {order.items.length} item
-                        {order.items.length !== 1 ? "s" : ""} ·{" "}
+                        {items.length} item
+                        {items.length !== 1 ? "s" : ""} ·{" "}
                         {timeAgo(order.created_at)}
                       </p>
                     </div>
@@ -298,10 +321,10 @@ function CashierContent() {
                         color: isSelected ? "var(--teal)" : "var(--text)",
                       }}
                     >
-                      {formatNGN(orderTotal)}
+                      {formatNGN(orderTotal(order))}
                     </span>
                   </div>
-                  {order.items.slice(0, 2).map((item) => (
+                  {items.slice(0, 2).map((item) => (
                     <p
                       key={item.id}
                       className="text-xs mt-1.5 truncate"
@@ -310,9 +333,9 @@ function CashierContent() {
                       {item.quantity}× {item.name}
                     </p>
                   ))}
-                  {order.items.length > 2 && (
+                  {items.length > 2 && (
                     <p className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
-                      +{order.items.length - 2} more
+                      +{items.length - 2} more
                     </p>
                   )}
                 </button>
@@ -381,7 +404,7 @@ function CashierContent() {
                   className="rounded-2xl overflow-hidden"
                   style={{ background: "#111827", border: "1px solid #1E2D42" }}
                 >
-                  {selected.items.map((item, i) => (
+                  {billedItems(selected).map((item, i) => (
                     <div
                       key={item.id}
                       className="flex items-center justify-between px-4 py-3 text-sm"
@@ -397,6 +420,22 @@ function CashierContent() {
                       </span>
                     </div>
                   ))}
+                  {/* Shown so the lines add up to the total being asked for. */}
+                  {[
+                    { label: "Service charge", amount: Number(selected.service_charge ?? 0) },
+                    { label: "VAT", amount: Number(selected.vat_amount ?? 0) },
+                  ]
+                    .filter((c) => c.amount > 0)
+                    .map((c) => (
+                      <div
+                        key={c.label}
+                        className="flex items-center justify-between px-4 py-3 text-sm"
+                        style={{ borderTop: "1px solid #1E2D42", color: "var(--muted)" }}
+                      >
+                        <span>{c.label}</span>
+                        <span>{formatNGN(c.amount)}</span>
+                      </div>
+                    ))}
                   <div
                     className="flex items-center justify-between px-4 py-4"
                     style={{
@@ -501,7 +540,7 @@ function CashierContent() {
                   <input
                     type="checkbox"
                     checked={cashConfirmed}
-                    onChange={(e) => setCashConfirmed(e.target.checked)}
+                    onChange={(e) => setCashTickedFor(e.target.checked ? cashKey : null)}
                     className="w-4 h-4 rounded accent-teal"
                   />
                   <span className="text-sm" style={{ color: "var(--text-soft)" }}>
@@ -522,11 +561,7 @@ function CashierContent() {
               </button>
 
               <button
-                onClick={() => {
-                  setSelected(null);
-                  setCashConfirmed(false);
-                  setReference("");
-                }}
+                onClick={() => select(null)}
                 className="w-full text-sm py-2"
                 style={{ color: "var(--muted)" }}
               >
