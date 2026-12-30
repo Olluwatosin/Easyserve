@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     #: whatever else lives in the same Cloudinary account.
     CLOUDINARY_FOLDER: str = "easyserve/menu"
 
+    #: Set to "true" by Render on everything it runs; never set it by hand. It
+    #: says which proxy is in front, and so which header names the real client.
+    RENDER: bool = False
+
     EXIT_PASS_DEFAULT_MINUTES: int = 10
     ENVIRONMENT: str = "development"
     ALLOWED_ORIGINS: str = "http://localhost:3000"

@@ -57,3 +57,10 @@ it("says nothing when the saved order goes through", async () => {
   expect(error).not.toHaveBeenCalled();
   expect(await listPending()).toHaveLength(0);
 });
+
+it("does not call a busy server a refusal, and keeps the order", async () => {
+  await replayWith(Response.json({ error: "Rate limit exceeded" }, { status: 429 }));
+
+  expect(error).not.toHaveBeenCalled();
+  expect(await listPending()).toHaveLength(1);
+});

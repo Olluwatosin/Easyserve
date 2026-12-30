@@ -69,7 +69,7 @@ async def _owed(db: AsyncSession, order: Order, *where) -> float:
             *where,
         )
     )
-    return round(sum(o.grand_total for o in result.scalars().all()), 2)
+    return round(sum(o.amount_due for o in result.scalars().all()), 2)
 
 
 async def owed_by_guest(db: AsyncSession, order: Order) -> float:

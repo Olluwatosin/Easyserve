@@ -208,6 +208,14 @@ async def update_item_status(
             detail="This order is already paid — refund it rather than voiding the item",
         )
 
+    # A voided line is finished. Its price has come off the bill and its stock is
+    # back on the shelf, so moving it on again would hand it over for nothing.
+    if item.status == "cancelled" and req.status != "cancelled":
+        raise HTTPException(
+            status_code=409,
+            detail=f"{item.name} was cancelled. Order it again if the guest still wants it",
+        )
+
     # Voiding an item adjusts the bill and leaves an audit row — the classic
     # inside-theft vector is a quiet cancel after the customer paid cash.
     if req.status == "cancelled" and item.status != "cancelled":

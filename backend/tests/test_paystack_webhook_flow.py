@@ -303,3 +303,90 @@ async def test_the_guest_is_sent_back_to_their_own_bill(client, monkeypatch):
     assert seen["callback_url"] == f"https://easyserve-pi.vercel.app/bill/{token}", (
         "the guest must come back to their own bill, not a generic page"
     )
+
+
+# ── Paying too little online ─────────────────────────────────────────────────
+
+
+async def _send(client, reference, naira):
+    body, sig = _charge(reference, int(round(naira * 100)))
+    r = await client.post("/api/v1/payments/webhook/paystack", content=body, headers=sig)
+    assert r.status_code == 200
+
+
+async def test_a_short_payment_comes_off_what_is_left(client, monkeypatch):
+    """The money arrived. Ignoring it left the guest charged and still asked for
+    everything, with neither them nor the cashier told."""
+    from app.services import payment_service
+
+    told = []
+
+    async def guest(token, event, data):
+        if event.startswith("payment"):
+            told.append(("guest", event, data["amount_due"]))
+
+    async def staff(venue, event, data):
+        if event.startswith("payment"):
+            told.append(("staff", event, data["amount_due"]))
+
+    monkeypatch.setattr(payment_service.manager, "send_to_customer", guest)
+    monkeypatch.setattr(payment_service.manager, "broadcast_staff", staff)
+
+    headers, order, reference = await _unpaid_order_with_pending_payment(client)
+    await _send(client, reference, 30000)
+    await _send(client, reference, 30000)  # Paystack repeats itself
+
+    assert told == [("guest", "payment_short", 15000), ("staff", "payment_short", 15000)]
+    after = (await client.get("/api/v1/orders", headers=headers)).json()[0]
+    assert after["status"] != "paid"
+    assert (after["amount_received"], after["amount_due"]) == (30000, 15000)
+    gone = await client.get(f"/api/v1/customer/exit-pass/{order['session_token']}")
+    assert gone.status_code == 404, "a short payment opened the door"
+
+
+async def test_the_cashier_takes_only_the_rest(client):
+    headers, order, reference = await _unpaid_order_with_pending_payment(client)
+    await _send(client, reference, 30000)
+
+    def cash(amount):
+        return client.post(
+            "/api/v1/payments/cash",
+            json={"order_id": order["id"], "amount": amount, "cash_confirmed": True},
+            headers=headers,
+        )
+
+    assert (await cash(14999)).status_code == 400
+    assert (await cash(15000)).status_code == 201
+
+    night = (await client.get("/api/v1/analytics/summary", headers=headers)).json()
+    assert night["today_revenue"] == 45000, "both halves are takings, once each"
+
+
+async def test_the_guest_can_pay_the_rest_online(client, monkeypatch):
+    from app.services import paystack_service
+
+    seen = {}
+
+    async def fake_initialize(**kwargs):
+        seen.update(kwargs)
+        return "https://checkout.paystack.com/fake"
+
+    monkeypatch.setattr(paystack_service, "initialize_transaction", fake_initialize)
+    headers, order, reference = await _unpaid_order_with_pending_payment(client)
+    await _send(client, reference, 30000)
+
+    r = await client.post(
+        f"/api/v1/customer/pay/{order['session_token']}", json={"order_id": order["id"]}
+    )
+    assert r.status_code == 200, r.text
+    assert seen["amount_kobo"] == 15000 * 100
+    await _send(client, seen["reference"], 15000)
+
+    after = (await client.get("/api/v1/orders", headers=headers)).json()[0]
+    assert after["status"] == "paid"
+
+
+async def test_an_abandoned_checkout_is_not_revenue(client):
+    headers, _, _ = await _unpaid_order_with_pending_payment(client)
+    night = (await client.get("/api/v1/analytics/summary", headers=headers)).json()
+    assert night["today_revenue"] == 0

@@ -8,6 +8,7 @@ import {
   QueuedRequest,
   enqueue,
   flush,
+  isFinalRefusal,
   listPending,
   newRequestId,
   onPendingChange,
@@ -34,7 +35,7 @@ async function send(r: QueuedRequest): Promise<Response> {
  */
 async function replay(r: QueuedRequest): Promise<Response> {
   const response = await send(r);
-  if (response.status >= 400 && response.status < 500) {
+  if (isFinalRefusal(response.status)) {
     const body = await response.clone().json().catch(() => null);
     const reason = typeof body?.detail === "string" ? body.detail : "Please try again.";
     toast.error(`Not sent: ${r.label}. ${reason}`, { duration: 15_000 });

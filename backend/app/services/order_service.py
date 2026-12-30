@@ -1,11 +1,13 @@
 import uuid
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.models.order import Order
 from app.models.order_item import OrderItem
+from app.models.order_request import OrderRequest
 from app.models.menu_item import MenuItem
 from app.models.table import Table
 from app.models.user import User
@@ -28,19 +30,47 @@ def apply_bill_charges(order: Order, venue: Venue) -> None:
     order.vat_amount = round((subtotal + float(order.service_charge)) * float(venue.vat_pct) / 100, 2)
 
 
+async def _order_for_request(db: AsyncSession, client_request_id: str) -> Order | None:
+    """The order this request already produced, if it has been here before."""
+    result = await db.execute(
+        select(Order)
+        .where(
+            or_(
+                Order.id.in_(
+                    select(OrderRequest.order_id).where(
+                        OrderRequest.client_request_id == client_request_id
+                    )
+                ),
+                # Orders placed before requests were recorded separately.
+                Order.client_request_id == client_request_id,
+            )
+        )
+        .options(selectinload(Order.items))
+    )
+    return result.scalars().first()
+
+
 async def place_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -> Order:
     # A replayed offline order arrives with the key it was queued under. Return
     # what that key already produced rather than charging the guest twice.
     if req.client_request_id:
-        seen = await db.execute(
-            select(Order)
-            .where(Order.client_request_id == req.client_request_id)
-            .options(selectinload(Order.items))
-        )
-        existing = seen.scalar_one_or_none()
+        existing = await _order_for_request(db, req.client_request_id)
         if existing is not None:
             return existing
+        try:
+            return await _place_new_order(db, qr_token, req)
+        except IntegrityError:
+            # Two copies of one request arrived together and the other was
+            # first. Undo this one and answer with what that one produced.
+            await db.rollback()
+            existing = await _order_for_request(db, req.client_request_id)
+            if existing is None:
+                raise
+            return existing
+    return await _place_new_order(db, qr_token, req)
 
+
+async def _place_new_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -> Order:
     # Resolve table
     result = await db.execute(
         select(Table).where(Table.qr_token == qr_token, Table.is_active == True)
@@ -137,8 +167,8 @@ async def place_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -
         for oi in order_items:
             oi.order_id = existing_order.id
             db.add(oi)
-        if req.client_request_id and not existing_order.client_request_id:
-            existing_order.client_request_id = req.client_request_id
+        if req.client_request_id:
+            db.add(OrderRequest(client_request_id=req.client_request_id, order_id=existing_order.id))
         existing_order.total_amount = round(float(existing_order.total_amount) + total, 2)
         apply_bill_charges(existing_order, venue)
         if req.customer_phone and not existing_order.customer_phone:
@@ -166,6 +196,8 @@ async def place_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -
         apply_bill_charges(order, venue)
         db.add(order)
         await db.flush()
+        if req.client_request_id:
+            db.add(OrderRequest(client_request_id=req.client_request_id, order_id=order.id))
 
         for oi in order_items:
             oi.order_id = order.id

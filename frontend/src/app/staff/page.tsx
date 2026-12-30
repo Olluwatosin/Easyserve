@@ -12,7 +12,7 @@ import {
 } from "@/lib/orderStatus";
 import { ConnectionBanner } from "@/lib/ws";
 import { useVenueChannel } from "@/lib/venueChannel";
-import { groupOpenByTable, runningFor, walkOrder, type TableLive } from "@/lib/tableLive";
+import { amountDue, groupOpenByTable, runningFor, walkOrder, type TableLive } from "@/lib/tableLive";
 import { TakeOrderSheet } from "@/components/TakeOrderSheet";
 import { useAuthStore } from "@/stores/auth";
 import { Summons, type SummonsData } from "@/components/Summons";
@@ -61,6 +61,8 @@ interface Order {
   total_amount: number;
   service_charge: number;
   vat_amount: number;
+  grand_total?: number;
+  amount_received?: number;
   id: string;
   status: string;
   table_id: string | null;
@@ -196,10 +198,7 @@ function StaffContent() {
   async function takePayment(order: Order, method: "cash" | "pos") {
     setPayingOrder(order.id);
     try {
-      const due =
-        Number(order.total_amount) +
-        Number(order.service_charge ?? 0) +
-        Number(order.vat_amount ?? 0);
+      const due = amountDue(order);
       // Deliberately the same path the cashier uses — same cash confirmation,
       // same audit row, same attribution in the shift report. A shortcut that
       // merely flipped a status would put the whole floor outside the money
@@ -260,11 +259,7 @@ function StaffContent() {
   // screen that matters.
   const unpaid = orders.filter((o) => needsPayment(o.status));
   const unpaidValue = unpaid.reduce(
-    (sum, o) =>
-      sum +
-      Number(o.total_amount) +
-      Number(o.service_charge ?? 0) +
-      Number(o.vat_amount ?? 0),
+    (sum, o) => sum + amountDue(o),
     0,
   );
 
@@ -623,10 +618,7 @@ function StaffContent() {
                 );
                 const statusColor =
                   ORDER_STATUS_COLOR[order.status] ?? "#6B7A99";
-                const due =
-                  Number(order.total_amount) +
-                  Number(order.service_charge ?? 0) +
-                  Number(order.vat_amount ?? 0);
+                const due = amountDue(order);
                 const owing = needsPayment(order.status);
 
                 return (

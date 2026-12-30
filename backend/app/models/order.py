@@ -46,6 +46,12 @@ class Order(Base):
     # so later settings edits never alter an existing bill.
     service_charge: Mapped[float] = mapped_column(Numeric(12, 2), default=0, nullable=False)
     vat_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0, nullable=False)
+    # Money that arrived online but did not cover the bill, usually because a
+    # round was added while the payment page was open. The order stays unpaid
+    # and only the rest is asked for. Zero on every ordinary order.
+    amount_received: Mapped[float] = mapped_column(
+        Numeric(12, 2), default=0, server_default="0", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -60,6 +66,11 @@ class Order(Base):
     @property
     def grand_total(self) -> float:
         return round(float(self.total_amount) + float(self.service_charge) + float(self.vat_amount), 2)
+
+    @property
+    def amount_due(self) -> float:
+        """What is still to be collected, which is what a payment must cover."""
+        return max(0.0, round(self.grand_total - float(self.amount_received or 0), 2))
 
     venue = relationship("Venue", back_populates="orders")
     table = relationship("Table", back_populates="orders", lazy="selectin")

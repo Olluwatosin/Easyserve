@@ -74,6 +74,9 @@ class OrderResponse(BaseModel):
     service_charge: float
     vat_amount: float
     grand_total: float
+    #: Received online but short of the bill. What is left is `amount_due`.
+    amount_received: float = 0
+    amount_due: float
     customer_phone: str | None
     #: How many people are on this bill. None means nobody has said — which is
     #: different from an empty table, and the reports keep them apart.

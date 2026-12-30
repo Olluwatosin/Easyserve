@@ -34,7 +34,12 @@ async def get_summary(db: AsyncSession, venue_id: str) -> dict:
 
     rev = await db.execute(
         select(func.coalesce(func.sum(Payment.amount), 0))
-        .where(Payment.venue_id == venue_id, Payment.business_date == tonight)
+        .where(
+            Payment.venue_id == venue_id,
+            # A checkout somebody opened and abandoned is not money taken.
+            Payment.status == "confirmed",
+            Payment.business_date == tonight,
+        )
     )
     today_revenue = float(rev.scalar())
 
@@ -69,7 +74,12 @@ async def get_tonight_summary(db: AsyncSession, venue_id: str) -> dict:
 
     rev = await db.execute(
         select(func.coalesce(func.sum(Payment.amount), 0))
-        .where(Payment.venue_id == venue_id, Payment.business_date == tonight)
+        .where(
+            Payment.venue_id == venue_id,
+            # A checkout somebody opened and abandoned is not money taken.
+            Payment.status == "confirmed",
+            Payment.business_date == tonight,
+        )
     )
     today_revenue = float(rev.scalar())
 

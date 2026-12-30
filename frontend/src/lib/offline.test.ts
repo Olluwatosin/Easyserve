@@ -152,6 +152,19 @@ describe("keeping the order of things", () => {
   });
 });
 
+describe("when everybody reconnects at once", () => {
+  it("keeps an order the server was too busy for, and sends it later", async () => {
+    await enqueue(queued(1));
+
+    const first = await flush(async () => new Response("{}", { status: 429 }));
+    expect(first).toEqual({ sent: 0, failed: 1, dropped: 0 });
+    expect(await listPending()).toHaveLength(1);
+
+    await flush(async () => ok());
+    expect(await listPending()).toHaveLength(0);
+  });
+});
+
 describe("not flushing when it cannot work", () => {
   it("does nothing while the browser says it is offline", async () => {
     await enqueue(queued(1));

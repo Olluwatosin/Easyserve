@@ -378,7 +378,12 @@ export default function CustomerMenuPage({
 
       if (!queued && response && !response.ok) {
         const detail = await response.json().catch(() => null);
-        toast.error(detail?.detail ?? "Failed to place order");
+        toast.error(
+          detail?.detail ??
+            (response.status === 429
+              ? "Too many orders at once. Wait a minute and try again."
+              : "Failed to place order"),
+        );
         return;
       }
 
