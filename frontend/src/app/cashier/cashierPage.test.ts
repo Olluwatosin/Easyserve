@@ -1,0 +1,146 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The cashier page used to add up the items itself. That missed service charge
+// and VAT, so the API refused every payment at a venue that charges them, and
+// it counted voided drinks, so guests were asked for too much.
+
+const { get, post, channel } = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  channel: { onOrders: () => {} },
+}));
+
+vi.mock("@/lib/api", () => ({ api: { get, post } }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock("@/components/AuthGuard", () => ({
+  default: ({ children }: { children: React.ReactNode }) => children,
+}));
+vi.mock("@/lib/venueChannel", () => ({
+  useVenueChannel: (_venue: unknown, handlers: { onOrders: () => void }) => {
+    channel.onOrders = handlers.onOrders;
+  },
+}));
+
+import { formatNGN } from "@/lib/utils";
+import CashierPage from "./page";
+
+const item = (id: string, name: string, price: number, status = "delivered") => ({
+  id,
+  name,
+  price,
+  quantity: 1,
+  status,
+});
+
+// ₦10,000 of drinks, plus a voided ₦5,000 one, with 10% service and 7.5% VAT.
+const table1 = {
+  id: "o1",
+  status: "fully_served",
+  table_label: "Table 1",
+  total_amount: 10000,
+  service_charge: 1000,
+  vat_amount: 825,
+  grand_total: 11825,
+  items: [item("a", "Test Gin", 10000), item("b", "Voided Rum", 5000, "cancelled")],
+  created_at: new Date().toISOString(),
+};
+const table2 = {
+  ...table1,
+  id: "o2",
+  table_label: "Table 2",
+  total_amount: 2000,
+  service_charge: 0,
+  vat_amount: 0,
+  grand_total: 2000,
+  items: [item("c", "Test Lager", 2000)],
+};
+
+let root: Root;
+let host: HTMLDivElement;
+
+const button = (text: string) => {
+  const found = [...host.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes(text),
+  );
+  if (!found) throw new Error(`no button "${text}"`);
+  return found;
+};
+const click = (el: HTMLElement) => act(async () => el.click());
+const cashTick = () => host.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  get.mockReset().mockResolvedValue({ data: [table1, table2] });
+  post.mockReset().mockResolvedValue({ data: {} });
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root.render(createElement(CashierPage)));
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+describe("cashier payments", () => {
+  it("takes cash for the full amount, with service charge and VAT", async () => {
+    await click(button("Table 1"));
+    await click(cashTick());
+    await click(button("Confirm"));
+
+    expect(post).toHaveBeenCalledWith("/payments/cash", {
+      order_id: "o1",
+      amount: 11825,
+      cash_confirmed: true,
+    });
+  });
+
+  it("takes a card payment for the same amount", async () => {
+    await click(button("Table 1"));
+    await click(button("Card"));
+    await click(button("Confirm"));
+
+    expect(post).toHaveBeenCalledWith(
+      "/payments",
+      expect.objectContaining({ order_id: "o1", amount: 11825, method: "card" }),
+    );
+  });
+
+  it("shows the charges and leaves voided items off the bill", async () => {
+    expect(button("Table 1").textContent).toContain(formatNGN(11825));
+    expect(button("Table 1").textContent).toContain("1 item ");
+
+    await click(button("Table 1"));
+
+    expect(host.textContent).toContain(formatNGN(1000));
+    expect(host.textContent).toContain(formatNGN(825));
+    expect(host.textContent).not.toContain("Voided Rum");
+  });
+
+  it("does not carry a cash tick over to another table", async () => {
+    await click(button("Table 1"));
+    await click(cashTick());
+    expect(cashTick().checked).toBe(true);
+
+    await click(button("Table 2"));
+
+    expect(cashTick().checked).toBe(false);
+    expect(button("Confirm").disabled).toBe(true);
+  });
+
+  it("follows the bill when the table orders more, and asks for the cash again", async () => {
+    await click(button("Table 1"));
+    await click(cashTick());
+
+    get.mockResolvedValue({
+      data: [{ ...table1, total_amount: 20000, service_charge: 2000, vat_amount: 1650, grand_total: 23650 }, table2],
+    });
+    await act(async () => channel.onOrders());
+
+    expect(button("Confirm").textContent).toContain(formatNGN(23650));
+    expect(cashTick().checked).toBe(false);
+  });
+});
