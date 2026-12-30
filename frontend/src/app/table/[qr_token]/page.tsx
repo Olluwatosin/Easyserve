@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { use, useEffect, useState, useRef } from "react";
 import Image from "next/image";
 import { publicApi as api } from "@/lib/publicApi";
 import { useOrderStore } from "@/stores/order";
@@ -237,9 +237,9 @@ const ALERT_OPTIONS: { type: AlertType; label: string }[] = [
 export default function CustomerMenuPage({
   params,
 }: {
-  params: { qr_token: string };
+  params: Promise<{ qr_token: string }>;
 }) {
-  const { qr_token } = params;
+  const { qr_token } = use(params);
   const [menu, setMenu] = useState<MenuData | null>(null);
   const [deadCode, setDeadCode] = useState(false);
   const [sentTo, setSentTo] = useState<"bar" | "kitchen" | "both" | "none">("none");
