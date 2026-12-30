@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { publicApi as api } from "@/lib/publicApi";
 import { useReconnectingWS } from "@/lib/ws";
 import { formatNGN, timeAgo } from "@/lib/utils";
@@ -58,9 +58,9 @@ interface ExitPass {
 export default function BillPage({
   params,
 }: {
-  params: { session_token: string };
+  params: Promise<{ session_token: string }>;
 }) {
-  const { session_token } = params;
+  const { session_token } = use(params);
   const [orders, setOrders] = useState<OrderData[]>([]);
   const [exitPass, setExitPass] = useState<ExitPass | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
