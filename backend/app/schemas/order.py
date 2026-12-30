@@ -1,11 +1,14 @@
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class OrderItemInput(BaseModel):
     menu_item_id: str
-    quantity: int = 1
+    # A negative quantity is a discount nobody approved: it takes money off the
+    # bill and puts stock back on the shelf. Taking an item off is a void, which
+    # is done by staff and leaves an audit row.
+    quantity: int = Field(default=1, ge=1)
     notes: str | None = None
 
 

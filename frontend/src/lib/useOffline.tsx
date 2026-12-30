@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import toast from "react-hot-toast";
 
 import { API_URL } from "@/lib/env";
 import {
@@ -22,6 +23,23 @@ async function send(r: QueuedRequest): Promise<Response> {
     headers,
     body: JSON.stringify(r.body),
   });
+}
+
+/**
+ * Send a saved request, and say so if the server refuses it.
+ *
+ * A refusal takes the request out of the queue for good. Whoever made it was
+ * told it would go through, so without this a guest whose drink sold out while
+ * they had no signal waits for an order nobody received.
+ */
+async function replay(r: QueuedRequest): Promise<Response> {
+  const response = await send(r);
+  if (response.status >= 400 && response.status < 500) {
+    const body = await response.clone().json().catch(() => null);
+    const reason = typeof body?.detail === "string" ? body.detail : "Please try again.";
+    toast.error(`Not sent: ${r.label}. ${reason}`, { duration: 15_000 });
+  }
+  return response;
 }
 
 export interface OfflineState {
@@ -47,7 +65,7 @@ export function useOffline(): OfflineState {
 
     const goOnline = () => {
       setOnline(true);
-      flush(send);
+      flush(replay);
     };
     const goOffline = () => setOnline(false);
 
@@ -58,10 +76,10 @@ export function useOffline(): OfflineState {
     // whether our API is reachable — captive portals and a dead backend both
     // read as "online". Retrying on a timer covers what the event misses.
     const timer = setInterval(() => {
-      if (navigator.onLine) flush(send);
+      if (navigator.onLine) flush(replay);
     }, 20_000);
 
-    if (navigator.onLine) flush(send);
+    if (navigator.onLine) flush(replay);
 
     return () => {
       unsubscribe();
@@ -100,7 +118,7 @@ export function useOffline(): OfflineState {
   }, []);
 
   const flushNow = useCallback(async () => {
-    await flush(send);
+    await flush(replay);
   }, []);
 
   return { online, pending, submit, flushNow };
