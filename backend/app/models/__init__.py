@@ -8,6 +8,7 @@ from app.models.order import Order
 from app.models.order_item import OrderItem
 from app.models.order_request import OrderRequest
 from app.models.payment import Payment
+from app.models.refund import Refund
 from app.models.exit_pass import ExitPass
 from app.models.alert import Alert
 from app.models.feedback import Feedback
@@ -17,7 +18,7 @@ from app.models.stock_movement import StockMovement
 
 __all__ = [
     "Venue", "User", "Table", "MenuCategory", "MenuItem",
-    "Promo", "Order", "OrderItem", "OrderRequest", "Payment", "ExitPass",
+    "Promo", "Order", "OrderItem", "OrderRequest", "Payment", "Refund", "ExitPass",
     "Alert", "Feedback", "AuditLog", "PasswordResetToken", "StockMovement",
 ]
 from app.models.shift import Shift  # noqa: F401

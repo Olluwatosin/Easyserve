@@ -9,7 +9,13 @@ from app.dependencies import require_roles
 from app.models.payment import Payment
 from app.models.user import User
 from app.models.venue import Venue
-from app.schemas.payment import CashPaymentCreate, PaymentCreate, PaymentResponse
+from app.schemas.payment import (
+    CashPaymentCreate,
+    PaymentCreate,
+    PaymentResponse,
+    RefundCreate,
+    RefundResponse,
+)
 from app.services import paystack_service
 from app.services.payment_service import confirm_gateway_payment, record_cash_payment, record_payment
 
@@ -102,6 +108,19 @@ async def create_cash_payment(
         "payment": PaymentResponse.model_validate(payment),
         "exit_pass": {"token": exit_pass.token, "expires_at": exit_pass.expires_at.isoformat(), "status": exit_pass.status},
     }
+
+
+@router.post("/refunds", status_code=201, response_model=RefundResponse)
+async def create_refund(
+    req: RefundCreate,
+    # Owner only. Whoever takes the money should not also be able to write it
+    # off, which is the oldest way for a till to come up short.
+    current_user: User = Depends(require_roles("owner")),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.refund_service import record_refund
+
+    return await record_refund(db, req, current_user.id, current_user.venue_id)
 
 
 @router.get("/{order_id}", response_model=PaymentResponse)

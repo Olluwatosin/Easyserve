@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatNGN } from "@/lib/utils";
 import { NightNote } from "@/components/NightNote";
-import { AlertTriangle, DollarSign, ShoppingBag, Table2, TrendingUp, UtensilsCrossed, Wallet, Wine, XCircle } from "lucide-react";
+import { AlertTriangle, DollarSign, ShoppingBag, Table2, TrendingUp, Undo2, UtensilsCrossed, Wallet, Wine, XCircle } from "lucide-react";
 
 interface TonightData {
   today_revenue: number;
@@ -31,6 +31,16 @@ interface ShiftReport {
     line_total: number | null;
   }[];
   voided_value: number;
+  refunds?: {
+    id: string;
+    at: string;
+    by: string;
+    table_label: string | null;
+    method: string;
+    amount: number;
+    reason: string;
+  }[];
+  refunded_value?: number;
   unverified_transfers: {
     payment_id: string;
     order_id: string;
@@ -325,6 +335,48 @@ export default function TonightPage() {
                   style={{ color: "var(--amber)" }}
                 >
                   {formatNGN(t.amount)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {shift?.refunds && shift.refunds.length > 0 && (
+        <div>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="font-display text-lg font-semibold" style={{ color: "var(--text)" }}>
+              Refunds
+            </h2>
+            <span className="text-sm font-semibold" style={{ color: "#f87171" }}>
+              −{formatNGN(shift.refunded_value ?? 0)}
+            </span>
+          </div>
+          <p className="text-xs mb-3 leading-relaxed" style={{ color: "var(--muted)" }}>
+            Already taken off Revenue Today, but not off each cashier&apos;s total above.
+          </p>
+          <div
+            className="rounded-2xl overflow-hidden"
+            style={{ background: "rgba(15,25,35,0.58)", backdropFilter: "blur(14px)", border: "1px solid rgba(248,113,113,0.2)" }}
+          >
+            {shift.refunds.map((r, i) => (
+              <div
+                key={r.id}
+                className="px-5 py-3.5 flex items-center gap-3"
+                style={{ borderTop: i > 0 ? "1px solid #1E2D42" : "none" }}
+              >
+                <Undo2 size={14} style={{ color: "#f87171", flexShrink: 0 }} />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm truncate" style={{ color: "var(--text-soft)" }}>
+                    {r.table_label ?? "No table"} · {r.reason}
+                  </p>
+                  <p className="text-xs capitalize" style={{ color: "var(--muted)" }}>
+                    {r.method} · by {r.by} ·{" "}
+                    {new Date(r.at).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}
+                  </p>
+                </div>
+                <p className="text-sm font-semibold tabular-nums flex-shrink-0" style={{ color: "#f87171" }}>
+                  {formatNGN(r.amount)}
                 </p>
               </div>
             ))}

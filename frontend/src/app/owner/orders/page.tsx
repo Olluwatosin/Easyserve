@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
 import { useVenueChannel } from "@/lib/venueChannel";
 import { useAuthStore } from "@/stores/auth";
+import RefundOrder from "@/components/RefundOrder";
+import { orderTotal } from "@/lib/tableLive";
 import { formatNGN, timeAgo, formatTime } from "@/lib/utils";
 import toast from "react-hot-toast";
 
@@ -24,6 +26,10 @@ interface Order {
   table_label: string | null;
   status: string;
   total_amount: number;
+  service_charge?: number;
+  vat_amount?: number;
+  grand_total?: number;
+  amount_refunded?: number;
   items: OrderItem[];
   created_at: string;
   updated_at: string;
@@ -147,8 +153,9 @@ export default function OrdersPage() {
       await api.patch(`/orders/${selected.id}/status`, { status: "fully_served" });
       toast.success("Order marked as fully served");
       load();
-    } catch {
-      toast.error("Failed to update order status");
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : "Failed to update order status");
     } finally {
       setMarking(false);
     }
@@ -305,7 +312,7 @@ export default function OrdersPage() {
                         className="text-xs font-semibold font-mono"
                         style={{ color: "var(--teal)" }}
                       >
-                        {formatNGN(order.total_amount)}
+                        {formatNGN(orderTotal(order) - Number(order.amount_refunded ?? 0))}
                       </span>
                     </div>
                   </div>
@@ -483,6 +490,23 @@ export default function OrdersPage() {
                   </tbody>
                   {/* Total row */}
                   <tfoot>
+                    {/* So the lines add up to the total, and a refund shows. */}
+                    {[
+                      { label: "Service charge", amount: Number(selected.service_charge ?? 0) },
+                      { label: "VAT", amount: Number(selected.vat_amount ?? 0) },
+                      { label: "Refunded", amount: -Number(selected.amount_refunded ?? 0) },
+                    ]
+                      .filter((c) => c.amount !== 0)
+                      .map((c) => (
+                        <tr key={c.label} style={{ background: "var(--bg-card)", color: "var(--text-soft)" }}>
+                          <td colSpan={3} className="px-4 py-2 text-right">
+                            {c.label}
+                          </td>
+                          <td colSpan={2} className="px-4 py-2 font-mono">
+                            {formatNGN(c.amount)}
+                          </td>
+                        </tr>
+                      ))}
                     <tr
                       style={{
                         borderTop: "2px solid var(--border)",
@@ -494,11 +518,11 @@ export default function OrdersPage() {
                         className="px-4 py-3 font-display font-semibold text-right"
                         style={{ color: "var(--text-soft)" }}
                       >
-                        Order Total
+                        {Number(selected.amount_refunded) > 0 ? "Total after refund" : "Order Total"}
                       </td>
                       <td colSpan={2} className="px-4 py-3">
                         <span className="gradient-text font-display font-bold text-xl">
-                          {formatNGN(selected.total_amount)}
+                          {formatNGN(orderTotal(selected) - Number(selected.amount_refunded ?? 0))}
                         </span>
                       </td>
                     </tr>
@@ -597,6 +621,12 @@ export default function OrdersPage() {
               </div>
 
               {/* Actions */}
+              {selected.status === "paid" && (
+                <div className="pb-2">
+                  {/* Keyed so a half-filled refund never carries to another order. */}
+                  <RefundOrder key={selected.id} order={selected} onDone={load} />
+                </div>
+              )}
               {!["paid", "cancelled"].includes(selected.status) && (
                 <div className="flex gap-3 pb-2">
                   <button

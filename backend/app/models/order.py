@@ -52,6 +52,11 @@ class Order(Base):
     amount_received: Mapped[float] = mapped_column(
         Numeric(12, 2), default=0, server_default="0", nullable=False
     )
+    # Given back after payment. The total stays as charged and this sits beside
+    # it, so what was sold and what was returned can both be read.
+    amount_refunded: Mapped[float] = mapped_column(
+        Numeric(12, 2), default=0, server_default="0", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

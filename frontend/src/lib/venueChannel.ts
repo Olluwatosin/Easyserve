@@ -54,6 +54,7 @@ export const INVALIDATES = {
     "kitchen_order_ready",
     "payment_recorded",
     "payment_short",
+    "refund_recorded",
   ],
   /** Guest calls for staff and their escalation. */
   alerts: [
