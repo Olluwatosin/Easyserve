@@ -20,7 +20,8 @@
  *
  * A 4xx is treated as final, because retrying a request the server has already
  * rejected on its merits will fail identically forever and block everything
- * behind it. Only network errors and 5xx are retried.
+ * behind it. Only network errors, 5xx and 429 are retried. A 429 says "too many
+ * at once", not "no": when a venue's wifi returns, every phone sends together.
  */
 
 const DB_NAME = "easyserve-outbox";
@@ -110,6 +111,11 @@ async function bumpAttempts(item: QueuedRequest) {
   await tx("readwrite", (s) => s.put({ ...item, attempts: item.attempts + 1 }));
 }
 
+/** The server has judged the request itself, and would say the same again. */
+export function isFinalRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 429;
+}
+
 /**
  * Replay everything queued, oldest first.
  *
@@ -135,7 +141,7 @@ export async function flush(
         if (res.ok) {
           await remove(item.id);
           sent++;
-        } else if (res.status >= 400 && res.status < 500) {
+        } else if (isFinalRefusal(res.status)) {
           // The server has judged this request and will judge it the same way
           // forever. Keeping it would block everything behind it.
           await remove(item.id);

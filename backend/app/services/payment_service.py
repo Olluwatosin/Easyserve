@@ -22,6 +22,9 @@ async def record_payment(db: AsyncSession, req: PaymentCreate, cashier_id: str, 
         select(Order)
         .where(Order.id == req.order_id, Order.venue_id == venue_id)
         .options(selectinload(Order.table))
+        # Held so an online payment landing now is counted before or after this
+        # one, never missed by it.
+        .with_for_update()
     )
     order = result.scalar_one_or_none()
     if not order:
@@ -33,7 +36,8 @@ async def record_payment(db: AsyncSession, req: PaymentCreate, cashier_id: str, 
     # for a split bill too: recording a payment settles the whole order and lets
     # the table out, so `amount` is what everyone paid together and `split_data`
     # only says who paid what. Splits used to skip this, and N1 closed any bill.
-    amount_due = order.grand_total
+    # Money already received online counts; only the rest is asked for.
+    amount_due = order.amount_due
     if float(req.amount) < amount_due:
         raise HTTPException(
             status_code=400,
@@ -132,7 +136,7 @@ async def initiate_gateway_payment(
     if order.status == "paid":
         raise HTTPException(status_code=400, detail="Order already paid")
 
-    amount_due = order.grand_total
+    amount_due = order.amount_due
     if amount_due <= 0:
         raise HTTPException(status_code=400, detail="Nothing to pay on this order")
 
@@ -179,14 +183,30 @@ async def confirm_gateway_payment(db: AsyncSession, reference: str, amount_kobo:
         return
 
     order_res = await db.execute(
-        select(Order).where(Order.id == payment.order_id).options(selectinload(Order.table))
+        select(Order)
+        .where(Order.id == payment.order_id)
+        .options(selectinload(Order.table))
+        .with_for_update()
     )
     order = order_res.scalar_one_or_none()
     if not order:
         return
 
-    # Guard against short payment (e.g. stale checkout after items were added)
-    if amount_kobo < int(round(order.grand_total * 100)):
+    # Checked again now that the order is held: the provider sends the same
+    # notice more than once, and a short payment must not be counted twice.
+    await db.refresh(payment)
+    if payment.status == "confirmed":
+        return
+
+    # Short payment, e.g. a round was added while the checkout was open. The
+    # money did arrive, so it is recorded and comes off what is left, but the
+    # bill stays open and no pass is issued.
+    if order.status != "paid" and amount_kobo < int(round(order.amount_due * 100)):
+        payment.status = "confirmed"
+        payment.verification = "gateway"
+        payment.amount = round(amount_kobo / 100, 2)
+        due_before = order.amount_due
+        order.amount_received = round(float(order.amount_received or 0) + float(payment.amount), 2)
         log_action(
             db,
             venue_id=order.venue_id,
@@ -194,9 +214,21 @@ async def confirm_gateway_payment(db: AsyncSession, reference: str, amount_kobo:
             action="payment_underpaid",
             entity_type="payment",
             entity_id=payment.id,
-            details={"order_id": order.id, "paid_kobo": amount_kobo, "due": order.grand_total},
+            details={"order_id": order.id, "paid_kobo": amount_kobo, "due": due_before},
         )
         await db.commit()
+
+        # Said out loud on both sides. The guest believes they have paid, and
+        # the cashier is the one who has to ask them for the rest.
+        notice = {
+            "order_id": order.id,
+            "table_label": order.table.label if order.table else None,
+            "received": float(payment.amount),
+            "amount_due": order.amount_due,
+        }
+        if order.session_token:
+            await manager.send_to_customer(order.session_token, "payment_short", notice)
+        await manager.broadcast_staff(order.venue_id, "payment_short", notice)
         return
 
     payment.status = "confirmed"

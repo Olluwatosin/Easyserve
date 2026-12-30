@@ -143,4 +143,21 @@ describe("cashier payments", () => {
     expect(button("Confirm").textContent).toContain(formatNGN(23650));
     expect(cashTick().checked).toBe(false);
   });
+
+  it("asks only for the rest after an online payment that was too small", async () => {
+    get.mockResolvedValue({ data: [{ ...table1, amount_received: 10000 }, table2] });
+    await act(async () => channel.onOrders());
+
+    expect(button("Table 1").textContent).toContain(formatNGN(1825));
+    await click(button("Table 1"));
+    expect(host.textContent).toContain("Already paid online");
+    await click(cashTick());
+    await click(button("Confirm"));
+
+    expect(post).toHaveBeenCalledWith("/payments/cash", {
+      order_id: "o1",
+      amount: 1825,
+      cash_confirmed: true,
+    });
+  });
 });

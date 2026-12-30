@@ -5,7 +5,7 @@ import { publicApi as api } from "@/lib/publicApi";
 import { useReconnectingWS } from "@/lib/ws";
 import { formatNGN, timeAgo } from "@/lib/utils";
 import { isUnpaid } from "@/lib/orderStatus";
-import { orderTotal } from "@/lib/tableLive";
+import { amountDue, orderTotal } from "@/lib/tableLive";
 import { CheckCircle, Clock, Star, ChevronRight, MessageCircle, Users, CreditCard } from "lucide-react";
 import toast from "react-hot-toast";
 import { EsLogo } from "@/components/EsLogo";
@@ -40,6 +40,7 @@ interface OrderData {
   service_charge: number;
   vat_amount: number;
   grand_total: number;
+  amount_received?: number;
   items: Array<{
     id: string;
     name: string;
@@ -110,6 +111,12 @@ export default function BillPage({
       if (msg.event === "item_status_update") {
         load();
       }
+      if (msg.event === "payment_short") {
+        load();
+        toast.error("Your payment did not cover the whole bill. See what is left below.", {
+          duration: 10_000,
+        });
+      }
       if (
         msg.event === "payment_confirmed" ||
         msg.event === "exit_pass_ready"
@@ -132,11 +139,13 @@ export default function BillPage({
   // What is left, which is the only figure a guest can act on. A round paid for
   // earlier stays on the page as a record, but asking for it again is how
   // somebody pays twice. A round with everything voided owes nothing.
-  const unpaid = orders.filter((o) => isUnpaid(o.status) && orderTotal(o) > 0);
-  const due = unpaid.reduce((s, o) => s + orderTotal(o), 0);
-  const paid = orders
-    .filter((o) => o.status === "paid")
-    .reduce((s, o) => s + orderTotal(o), 0);
+  const unpaid = orders.filter((o) => isUnpaid(o.status) && amountDue(o) > 0);
+  const due = unpaid.reduce((s, o) => s + amountDue(o), 0);
+  // Paid online, but short of the bill: the round stays open for the rest.
+  const received = unpaid.reduce((s, o) => s + Number(o.amount_received ?? 0), 0);
+  const paid =
+    received +
+    orders.filter((o) => o.status === "paid").reduce((s, o) => s + orderTotal(o), 0);
   const allPaid = unpaid.length === 0 && orders.some((o) => o.status === "paid");
 
   /** Paying and being served are different things, and a guest can do the first
@@ -395,6 +404,23 @@ export default function BillPage({
           </div>
         )}
 
+        {/* Stays on the page: the guest may have been in the payment app when the
+            message arrived, and believes they have paid. */}
+        {received > 0 && (
+          <p
+            role="status"
+            className="text-sm px-5 py-4 rounded-2xl"
+            style={{
+              color: "var(--amber)",
+              background: "rgba(255,149,0,0.07)",
+              border: "1px solid rgba(255,149,0,0.22)",
+            }}
+          >
+            We received {formatNGN(received)} online, but it did not cover the whole bill.
+            Pay the {formatNGN(due)} left to get your exit pass.
+          </p>
+        )}
+
         {/* ── Split between friends ── */}
         {due > 0 && (
           <div
@@ -449,7 +475,7 @@ export default function BillPage({
                 className="btn-teal w-full flex items-center justify-center gap-2"
               >
                 <CreditCard size={16} />
-                {paying ? "Opening secure checkout…" : `Pay ${formatNGN(orderTotal(nextToPay))} online`}
+                {paying ? "Opening secure checkout…" : `Pay ${formatNGN(amountDue(nextToPay))} online`}
               </button>
             )}
             {canPayOnline && (

@@ -8,7 +8,7 @@ import ExpiredPasses from "@/components/ExpiredPasses";
 import { formatNGN, timeAgo } from "@/lib/utils";
 import { useVenueChannel } from "@/lib/venueChannel";
 import { needsPayment } from "@/lib/orderStatus";
-import { orderTotal } from "@/lib/tableLive";
+import { amountDue } from "@/lib/tableLive";
 import {
   CreditCard,
   Banknote,
@@ -25,6 +25,7 @@ interface Order {
   service_charge: number;
   vat_amount: number;
   grand_total: number;
+  amount_received?: number;
   id: string;
   status: string;
   table_label: string | null;
@@ -76,7 +77,7 @@ function CashierContent() {
   // its food cannot pay yet. Ready first, in the order they became ready.
   const readyToPay = orders.filter((o) => needsPayment(o.status));
   const stillServing = orders.filter((o) => !needsPayment(o.status));
-  const totalDue = readyToPay.reduce((sum, o) => sum + orderTotal(o), 0);
+  const totalDue = readyToPay.reduce((sum, o) => sum + amountDue(o), 0);
 
   function loadOrders() {
     api
@@ -100,6 +101,11 @@ function CashierContent() {
           icon: "🧾",
           duration: 4000,
         }),
+      payment_short: (d) =>
+        toast(
+          `${d.table_label ?? "A guest"} paid ${formatNGN(Number(d.received))} online, but ${formatNGN(Number(d.amount_due))} is still owed`,
+          { icon: "⚠️", duration: 15_000 },
+        ),
     },
   });
 
@@ -113,9 +119,9 @@ function CashierContent() {
   const selected = orders.find((o) => o.id === selectedId) ?? null;
 
   // The server's figure, never one added up here from the items. It includes
-  // service charge and VAT and leaves out voided lines, and it is what the
-  // payment is checked against.
-  const total = selected ? orderTotal(selected) : 0;
+  // service charge and VAT, leaves out voided lines, takes off anything already
+  // received online, and is what the payment is checked against.
+  const total = selected ? amountDue(selected) : 0;
 
   // Tied to the bill and the amount, so ticking it for one table cannot carry
   // over to the next, or to a total that has since changed.
@@ -322,7 +328,7 @@ function CashierContent() {
                         color: isSelected ? "var(--teal)" : "var(--text)",
                       }}
                     >
-                      {formatNGN(orderTotal(order))}
+                      {formatNGN(amountDue(order))}
                     </span>
                   </div>
                   {items.slice(0, 2).map((item) => (
@@ -427,8 +433,9 @@ function CashierContent() {
                   {[
                     { label: "Service charge", amount: Number(selected.service_charge ?? 0) },
                     { label: "VAT", amount: Number(selected.vat_amount ?? 0) },
+                    { label: "Already paid online", amount: -Number(selected.amount_received ?? 0) },
                   ]
-                    .filter((c) => c.amount > 0)
+                    .filter((c) => c.amount !== 0)
                     .map((c) => (
                       <div
                         key={c.label}
@@ -450,7 +457,7 @@ function CashierContent() {
                       className="font-semibold text-sm"
                       style={{ color: "var(--muted)" }}
                     >
-                      Total
+                      {Number(selected.amount_received) > 0 ? "Left to pay" : "Total"}
                     </span>
                     <span className="font-display text-2xl font-bold gradient-text">
                       {formatNGN(total)}

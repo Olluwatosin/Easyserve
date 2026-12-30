@@ -53,6 +53,7 @@ export const INVALIDATES = {
     "bar_order_ready",
     "kitchen_order_ready",
     "payment_recorded",
+    "payment_short",
   ],
   /** Guest calls for staff and their escalation. */
   alerts: [

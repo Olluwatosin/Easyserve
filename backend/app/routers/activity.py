@@ -42,7 +42,7 @@ ACTION_WORDS = {
     "payment_recorded": "Recorded a payment",
     "exit_pass_renewed": "Renewed an exit pass",
     "payment_confirmed": "Confirmed a payment",
-    "payment_underpaid": "Accepted an underpayment",
+    "payment_underpaid": "Received an online payment that was too small",
     "order_taken_at_table": "Took an order at the table",
     "staff_password_reset": "Reset a staff password",
     "password_reset_requested": "Asked to reset a password",

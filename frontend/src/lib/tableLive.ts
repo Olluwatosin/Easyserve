@@ -30,6 +30,8 @@ export interface LiveOrder {
   total_amount?: number;
   service_charge?: number;
   vat_amount?: number;
+  /** Paid online, but less than the bill. */
+  amount_received?: number;
   items: LiveOrderItem[];
   created_at: string;
 }
@@ -58,6 +60,18 @@ export function orderTotal(
   );
 }
 
+/**
+ * What is still to be collected. The same as the total, except after an online
+ * payment that did not cover the bill.
+ */
+export function amountDue(
+  o: Parameters<typeof orderTotal>[0] & Pick<LiveOrder, "amount_received">,
+): number {
+  // Rounded to the kobo so the figure sent back matches the server's exactly.
+  const left = Math.round((orderTotal(o) - (Number(o.amount_received) || 0)) * 100) / 100;
+  return Math.max(0, left);
+}
+
 export function groupOpenByTable(orders: LiveOrder[]): Record<string, TableLive> {
   const map: Record<string, TableLive> = {};
   for (const o of orders) {
@@ -71,7 +85,7 @@ export function groupOpenByTable(orders: LiveOrder[]): Record<string, TableLive>
       needsPaying: false,
     });
     e.open.push(o);
-    e.owed += orderTotal(o);
+    e.owed += amountDue(o);
     if (!e.since || o.created_at < e.since) e.since = o.created_at;
     if (needsPayment(o.status)) e.needsPaying = true;
     if (!e.label && o.table_label) e.label = o.table_label;

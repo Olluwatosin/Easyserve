@@ -123,4 +123,12 @@ describe("what a guest is asked to pay", () => {
     expect(sent).toContain("Gin");
     expect(sent).not.toContain("Voided Rum");
   });
+
+  it("asks only for the rest after an online payment that was too small", async () => {
+    await open([{ ...round("1", "fully_served", 5000), amount_received: 3000 }]);
+
+    expect(text()).toContain(`We received ${formatNGN(3000)} online`);
+    expect(text()).toContain(`Left to pay${formatNGN(2500)}`);
+    expect(button(`Pay ${formatNGN(2500)} online`)).toBeTruthy();
+  });
 });

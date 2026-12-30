@@ -172,3 +172,75 @@ async def test_a_replay_of_an_accepted_order_still_succeeds(client):
     assert r.status_code == 200, r.text
     assert r.json()["id"] == first["id"]
     assert len(await _orders(client, owner)) == 1
+
+
+# ── The same round arriving twice ────────────────────────────────────────────
+
+
+async def _two_rounds(client, owner, table, gin, copies, together):
+    """A first round, then `copies` of one second round on the same visit."""
+    import asyncio
+
+    visit = _uniq()
+    first = await _order(
+        client, owner, table, [(gin, 1)], session_token=visit, client_request_id=_uniq()
+    )
+    key = _uniq()
+
+    def second():
+        return _order(
+            client, owner, table, [(gin, 2)], session_token=visit, client_request_id=key
+        )
+
+    if together:
+        sent = await asyncio.gather(*(second() for _ in range(copies)))
+    else:
+        sent = [await second() for _ in range(copies)]
+    assert [r.status_code for r in sent] == [200] * copies, [r.text for r in sent]
+    assert {r.json()["id"] for r in sent} == {first.json()["id"]}
+    return (await _orders(client, owner))[0]
+
+
+@pytest.mark.parametrize("together", [False, True])
+async def test_a_resent_second_round_is_added_once(client, together):
+    owner, table, gin, _ = await _venue(client)
+
+    order = await _two_rounds(client, owner, table, gin, copies=3, together=together)
+
+    assert sorted(i["quantity"] for i in order["items"]) == [1, 2]
+    assert order["total_amount"] == 15000
+
+
+async def test_two_different_second_rounds_are_both_added(client):
+    owner, table, gin, _ = await _venue(client)
+    visit = _uniq()
+    for _ in range(3):
+        r = await _order(
+            client, owner, table, [(gin, 1)], session_token=visit, client_request_id=_uniq()
+        )
+        assert r.status_code == 200, r.text
+
+    (order,) = await _orders(client, owner)
+    assert order["total_amount"] == 15000
+
+
+# ── Cancelled means cancelled ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("status", ["pending", "preparing", "ready", "delivered"])
+async def test_a_cancelled_item_cannot_be_brought_back(client, status):
+    """Its price is off the bill, so serving it would be giving it away."""
+    owner, table, gin, _ = await _venue(client)
+    order = (await _order(client, owner, table, [(gin, 1)])).json()
+    url = f"/api/v1/orders/items/{order['items'][0]['id']}/status"
+    for _ in range(2):  # a repeated cancel is harmless
+        r = await client.patch(url, json={"status": "cancelled"}, headers=owner)
+        assert r.status_code == 200, r.text
+
+    r = await client.patch(url, json={"status": status}, headers=owner)
+
+    assert r.status_code == 409
+    assert "Test Gin was cancelled" in r.json()["detail"]
+    (after,) = await _orders(client, owner)
+    assert after["items"][0]["status"] == "cancelled"
+    assert after["status"] == "open"
