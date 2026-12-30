@@ -51,7 +51,8 @@ interface OrderData {
 interface ExitPass {
   token: string;
   short_code: string | null;
-  status: "valid" | "expired" | "used";
+  /** "unpaid": there is a pass, but a later round has not been paid for. */
+  status: "valid" | "unpaid" | "expired" | "used";
   expires_at: string;
 }
 
@@ -108,7 +109,11 @@ export default function BillPage({
         msg.event === "exit_pass_ready"
       ) {
         load();
-        toast.success("Payment confirmed! Your exit pass is ready.");
+        toast.success(
+          msg.event === "payment_confirmed"
+            ? "Payment confirmed! Your exit pass is ready."
+            : "Your new exit pass is ready.",
+        );
       }
     }
   );
@@ -510,6 +515,8 @@ export default function BillPage({
                     ? "Valid — show to security at the exit"
                     : exitPass.status === "used"
                     ? "Already scanned"
+                    : exitPass.status === "unpaid"
+                    ? "Paused — pay for your latest round to leave"
                     : "Expired — see cashier"}
                 </p>
               </div>

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import AuthGuard from "@/components/AuthGuard";
+import ExpiredPasses from "@/components/ExpiredPasses";
 import { formatNGN, timeAgo } from "@/lib/utils";
 import { useVenueChannel } from "@/lib/venueChannel";
 import { needsPayment } from "@/lib/orderStatus";
@@ -343,6 +344,8 @@ function CashierContent() {
                 }),
               ])
           )}
+
+          <ExpiredPasses />
         </div>
 
         {/* ── Right: Payment panel ── */}
