@@ -15,12 +15,13 @@ import {
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
 
-type ScanStatus = "valid" | "expired" | "used" | "invalid";
+type ScanStatus = "valid" | "unpaid" | "expired" | "used" | "invalid";
 
 interface ScanResult {
   status: ScanStatus;
   message: string;
   order_id?: string;
+  warning?: string | null;
 }
 
 const STATUS_CONFIG: Record<
@@ -33,6 +34,13 @@ const STATUS_CONFIG: Record<
     bgAccent: "rgba(0,212,180,0.07)",
     label: "ALLOW EXIT",
     sublabel: "Exit pass verified — guest may leave",
+  },
+  unpaid: {
+    icon: XCircle,
+    color: "#f87171",
+    bgAccent: "rgba(248,113,113,0.07)",
+    label: "NOT PAID UP",
+    sublabel: "Ordered again after paying — direct to cashier",
   },
   used: {
     icon: XCircle,
@@ -72,6 +80,7 @@ function SecurityContent() {
         status: data.status,
         message: data.message,
         order_id: data.order_id,
+        warning: data.warning,
       });
     } catch (err: unknown) {
       const msg =
@@ -184,7 +193,7 @@ function SecurityContent() {
           <div className="w-full max-w-sm animate-fade-in">
             <div
               className={`rounded-3xl p-10 flex flex-col items-center gap-5 text-center ${
-                result.status === "valid" ? "animate-glow-teal" : result.status === "invalid" || result.status === "expired" ? "animate-glow-red" : ""
+                result.status === "valid" ? "animate-glow-teal" : ["invalid", "expired", "unpaid"].includes(result.status) ? "animate-glow-red" : ""
               }`}
               style={{
                 background: cfg.bgAccent,
@@ -215,6 +224,15 @@ function SecurityContent() {
                 {result.message !== cfg.sublabel && (
                   <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>
                     {result.message}
+                  </p>
+                )}
+                {result.warning && (
+                  <p
+                    role="alert"
+                    className="text-base font-semibold mt-4 px-4 py-3 rounded-xl"
+                    style={{ color: "var(--amber)", background: "rgba(255,149,0,0.12)" }}
+                  >
+                    {result.warning}
                   </p>
                 )}
               </div>

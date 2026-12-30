@@ -4,10 +4,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.dependencies import require_roles
 from app.models.user import User
-from app.schemas.exit_pass import ExitPassResponse, ScanResult
-from app.services.exit_pass_service import get_exit_pass, scan_exit_pass
+from app.schemas.exit_pass import ExitPassResponse, ExpiredPass, ScanResult
+from app.services.exit_pass_service import (
+    get_exit_pass,
+    list_expired_passes,
+    renew_exit_pass,
+    scan_exit_pass,
+)
 
 router = APIRouter(prefix="/exit-pass", tags=["exit-pass"])
+
+
+# Declared before /{order_id}, which would otherwise read "expired" as an id.
+@router.get("/expired", response_model=list[ExpiredPass])
+async def expired_passes(
+    current_user: User = Depends(require_roles("owner", "cashier")),
+    db: AsyncSession = Depends(get_db),
+):
+    return await list_expired_passes(db, current_user.venue_id)
+
+
+@router.post("/{order_id}/renew", response_model=ExitPassResponse)
+async def renew_pass(
+    order_id: str,
+    current_user: User = Depends(require_roles("owner", "cashier")),
+    db: AsyncSession = Depends(get_db),
+):
+    return await renew_exit_pass(db, order_id, current_user.id, current_user.venue_id)
 
 
 @router.get("/{order_id}", response_model=ExitPassResponse)

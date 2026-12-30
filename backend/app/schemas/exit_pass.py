@@ -23,3 +23,13 @@ class ScanResult(BaseModel):
     order_id: str
     table_number: str | None = None
     message: str
+    #: Something the door should know that is not a reason to stop this guest.
+    warning: str | None = None
+
+
+class ExpiredPass(BaseModel):
+    """A paid guest whose pass ran out before they left."""
+    order_id: str
+    table_label: str | None
+    amount: float
+    expired_at: datetime

@@ -13,7 +13,6 @@ from app.models.menu_item import MenuItem
 from app.models.order import Order
 from app.models.order_item import OrderItem
 from app.models.venue import Venue
-from app.models.exit_pass import ExitPass
 from app.schemas.alert import AlertCreate, AlertResponse
 from app.schemas.feedback import FeedbackCreate, FeedbackResponse
 from app.schemas.order import OrderResponse, PlaceOrderRequest
@@ -252,22 +251,18 @@ async def initiate_customer_payment(
 @router.get("/exit-pass/{session_token}")
 async def get_customer_exit_pass(session_token: str, db: AsyncSession = Depends(get_db)):
     from fastapi import HTTPException
-    res = await db.execute(
-        select(Order, ExitPass)
-        .join(ExitPass, ExitPass.order_id == Order.id)
-        .where(Order.session_token == session_token)
-        .order_by(Order.created_at.desc())
-    )
-    row = res.first()
-    if not row:
+    from app.services.exit_pass_service import guest_exit_pass
+
+    found = await guest_exit_pass(db, session_token)
+    if not found:
         raise HTTPException(status_code=404, detail="Exit pass not found")
-    _, ep = row
+    ep, status = found
     return {
         "token": ep.token,
         # Shown under the QR so the door can type it when the camera will not
         # read the screen. Same pass, same single use, same expiry.
         "short_code": ep.short_code,
-        "status": ep.status,
+        "status": status,
         "expires_at": ep.expires_at.isoformat(),
         "used_at": ep.used_at.isoformat() if ep.used_at else None,
     }

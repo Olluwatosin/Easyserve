@@ -40,6 +40,7 @@ ACTION_WORDS = {
     "item_voided": "Voided an item",
     "price_changed": "Changed a price",
     "payment_recorded": "Recorded a payment",
+    "exit_pass_renewed": "Renewed an exit pass",
     "payment_confirmed": "Confirmed a payment",
     "payment_underpaid": "Accepted an underpayment",
     "order_taken_at_table": "Took an order at the table",
