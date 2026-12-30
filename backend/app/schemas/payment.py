@@ -45,6 +45,40 @@ class InitiateGatewayPayment(BaseModel):
     email: str | None = None
 
 
+class RefundCreate(BaseModel):
+    #: Made by the client once per refund, so sending it twice records it once.
+    id: str = Field(min_length=8, max_length=36)
+    order_id: str
+    amount: float = Field(gt=0, allow_inf_nan=False)
+    #: How the money went back. "card" is a reversal on the POS terminal and
+    #: "online" one made in the payment provider's own dashboard.
+    method: Literal["cash", "transfer", "card", "online"]
+    reason: str = Field(max_length=200)
+    #: The lines this is for. Any not served yet are cancelled.
+    item_ids: list[str] = []
+
+    @model_validator(mode="after")
+    def _tidy(self) -> "RefundCreate":
+        self.amount = round(self.amount, 2)
+        if self.amount <= 0:
+            raise ValueError("Enter an amount to refund")
+        self.reason = self.reason.strip()
+        if len(self.reason) < 3:
+            raise ValueError("Say why the money is being returned")
+        return self
+
+
+class RefundResponse(BaseModel):
+    id: str
+    order_id: str
+    amount: float
+    method: str
+    reason: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class PaymentResponse(BaseModel):
     id: str
     order_id: str

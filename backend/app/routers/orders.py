@@ -18,6 +18,7 @@ from app.schemas.order import (
     ItemStatusUpdate,
     OrderAssign,
     OrderResponse,
+    OrderServed,
     PlaceOrderRequest,
     StaffOrderRequest,
 )
@@ -205,7 +206,7 @@ async def update_item_status(
     if order.status == "paid" and req.status == "cancelled":
         raise HTTPException(
             status_code=400,
-            detail="This order is already paid — refund it rather than voiding the item",
+            detail="This order is already paid — the owner can refund it from the Orders page",
         )
 
     # A voided line is finished. Its price has come off the bill and its stock is
@@ -312,6 +313,63 @@ async def update_item_status(
             )
 
     return {"id": item_id, "status": req.status}
+
+
+@router.patch("/{order_id}/status", response_model=OrderResponse)
+async def mark_order_served(
+    order_id: str,
+    req: OrderServed,
+    current_user: User = Depends(require_roles("owner")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Mark everything on an order as delivered in one go.
+
+    For when the drinks are on the table and nobody tapped them through. It
+    sets the items and lets the order follow, so the bar, the kitchen and the
+    guest's tracker all agree with the cashier.
+    """
+    result = await db.execute(
+        _order_query()
+        .where(Order.id == order_id, Order.venue_id == current_user.venue_id)
+        .with_for_update(of=Order)
+    )
+    order = result.scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    live = [i for i in order.items if i.status != "cancelled"]
+    if not live:
+        raise HTTPException(status_code=400, detail="Nothing on this order is left to serve")
+
+    changed = [i for i in live if i.status != "delivered"]
+    for item in changed:
+        item.status = "delivered"
+    # Never over "paid": see update_item_status.
+    if order.status != "paid":
+        order.status = req.status
+    if changed:
+        log_action(
+            db,
+            venue_id=order.venue_id,
+            actor_id=current_user.id,
+            action="order_marked_served",
+            entity_type="order",
+            entity_id=order.id,
+            details={"items": len(changed)},
+        )
+    updates = [
+        {"item_id": i.id, "order_id": order_id, "status": "delivered", "item_type": i.item_type}
+        for i in changed
+    ]
+    session_token = order.session_token
+    await db.commit()
+
+    for update in updates:
+        await manager.broadcast_staff(current_user.venue_id, "order_item_update", update)
+        await manager.send_to_customer(session_token, "item_status_update", update)
+
+    reread = await db.execute(_order_query().where(Order.id == order_id))
+    return reread.scalar_one()
 
 
 @router.patch("/{order_id}/assign")

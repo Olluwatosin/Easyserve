@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_
 
@@ -7,6 +7,7 @@ from app.models.audit_log import AuditLog
 from app.models.order import Order
 from app.models.order_item import OrderItem
 from app.models.payment import Payment
+from app.models.refund import Refund
 from app.models.alert import Alert
 from app.models.feedback import Feedback
 from app.models.menu_item import MenuItem
@@ -26,22 +27,31 @@ from app.utils.venue_time import (  # noqa: E402
 )
 
 
+async def _revenue(db: AsyncSession, venue_id: str, night: date) -> float:
+    """Money taken on a night, less money given back on it."""
+    taken = await db.execute(
+        select(func.coalesce(func.sum(Payment.amount), 0)).where(
+            Payment.venue_id == venue_id,
+            # A checkout somebody opened and abandoned is not money taken.
+            Payment.status == "confirmed",
+            Payment.business_date == night,
+        )
+    )
+    returned = await db.execute(
+        select(func.coalesce(func.sum(Refund.amount), 0)).where(
+            Refund.venue_id == venue_id, Refund.business_date == night
+        )
+    )
+    return round(float(taken.scalar()) - float(returned.scalar()), 2)
+
+
 async def get_summary(db: AsyncSession, venue_id: str) -> dict:
     # The night as it was stamped on each row, not recomputed from a constant.
     # A venue's rollover hour is a setting; recomputing would let changing it
     # rewrite figures that were already read and acted on.
     tonight = business_date()
 
-    rev = await db.execute(
-        select(func.coalesce(func.sum(Payment.amount), 0))
-        .where(
-            Payment.venue_id == venue_id,
-            # A checkout somebody opened and abandoned is not money taken.
-            Payment.status == "confirmed",
-            Payment.business_date == tonight,
-        )
-    )
-    today_revenue = float(rev.scalar())
+    today_revenue = await _revenue(db, venue_id, tonight)
 
     active = await db.execute(
         select(func.count(Order.id))
@@ -72,16 +82,7 @@ async def get_summary(db: AsyncSession, venue_id: str) -> dict:
 async def get_tonight_summary(db: AsyncSession, venue_id: str) -> dict:
     tonight = business_date()
 
-    rev = await db.execute(
-        select(func.coalesce(func.sum(Payment.amount), 0))
-        .where(
-            Payment.venue_id == venue_id,
-            # A checkout somebody opened and abandoned is not money taken.
-            Payment.status == "confirmed",
-            Payment.business_date == tonight,
-        )
-    )
-    today_revenue = float(rev.scalar())
+    today_revenue = await _revenue(db, venue_id, tonight)
 
     total_orders_res = await db.execute(
         select(func.count(Order.id))
@@ -371,14 +372,41 @@ async def get_shift_report(db: AsyncSession, venue_id: str) -> dict:
             "reference": pay.transfer_reference,
         })
 
+    # Money that went back out tonight. Listed rather than taken off a cashier's
+    # figure: they did take it, and the owner is who returned it.
+    ref_res = await db.execute(
+        select(Refund, User.full_name, Table.label)
+        .outerjoin(User, User.id == Refund.recorded_by)
+        .outerjoin(Order, Order.id == Refund.order_id)
+        .outerjoin(Table, Table.id == Order.table_id)
+        .where(Refund.venue_id == venue_id, Refund.business_date == tonight)
+        .order_by(Refund.created_at.desc())
+    )
+    refunds = [
+        {
+            "id": r.id,
+            "order_id": r.order_id,
+            "at": r.created_at.isoformat(),
+            "by": name or "Unknown",
+            "table_label": label,
+            "method": r.method,
+            "amount": float(r.amount),
+            "reason": r.reason,
+        }
+        for r, name, label in ref_res.all()
+    ]
+    refunded_value = round(sum(r["amount"] for r in refunds), 2)
+
     return {
         "cashiers": list(by_cashier.values()),
+        "refunds": refunds,
+        "refunded_value": refunded_value,
         "voids": voids,
         "voided_value": voided_value,
         "unverified_transfers": unverified,
         "unverified_count": len(unverified),
         "unverified_value": unverified_value,
-        "grand_total": round(sum(c["total"] for c in by_cashier.values()), 2),
+        "grand_total": round(sum(c["total"] for c in by_cashier.values()) - refunded_value, 2),
     }
 
 

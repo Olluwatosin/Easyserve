@@ -41,6 +41,7 @@ interface OrderData {
   vat_amount: number;
   grand_total: number;
   amount_received?: number;
+  amount_refunded?: number;
   items: Array<{
     id: string;
     name: string;
@@ -111,6 +112,10 @@ export default function BillPage({
       if (msg.event === "item_status_update") {
         load();
       }
+      if (msg.event === "refund_recorded") {
+        load();
+        toast.success("The venue has recorded a refund on your bill.");
+      }
       if (msg.event === "payment_short") {
         load();
         toast.error("Your payment did not cover the whole bill. See what is left below.", {
@@ -146,6 +151,7 @@ export default function BillPage({
   const paid =
     received +
     orders.filter((o) => o.status === "paid").reduce((s, o) => s + orderTotal(o), 0);
+  const refunded = orders.reduce((s, o) => s + Number(o.amount_refunded ?? 0), 0);
   const allPaid = unpaid.length === 0 && orders.some((o) => o.status === "paid");
 
   /** Paying and being served are different things, and a guest can do the first
@@ -189,6 +195,7 @@ export default function BillPage({
         (paid > 0 && due > 0
           ? `\nAlready paid: ${formatNGN(paid)}\nLeft to pay: ${formatNGN(due)}`
           : "") +
+        (refunded > 0 ? `\nRefunded: ${formatNGN(refunded)}` : "") +
         `\n\nvia EasyServe`
     );
     window.open(`https://wa.me/?text=${text}`, "_blank");
@@ -401,6 +408,12 @@ export default function BillPage({
                 {formatNGN(allPaid ? paid : due)}
               </span>
             </div>
+            {refunded > 0 && (
+              <div className="flex items-center justify-between text-sm">
+                <span style={{ color: "var(--muted)" }}>Refunded by the venue</span>
+                <span style={{ color: "var(--text-soft)" }}>{formatNGN(refunded)}</span>
+              </div>
+            )}
           </div>
         )}
 

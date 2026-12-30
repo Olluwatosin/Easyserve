@@ -35,6 +35,7 @@ from app.models.menu_item import MenuItem
 from app.models.order import Order
 from app.models.order_item import OrderItem
 from app.models.payment import Payment
+from app.models.refund import Refund
 from app.models.shift import Shift
 from app.models.stock_movement import StockMovement
 from app.models.table import Table
@@ -150,7 +151,7 @@ async def _orders(db: AsyncSession, vid: str, start: date, end: date):
     header = [
         "Night", "Opened", "Order", "Table", "Zone", "Source", "Status",
         "Attendant", "Covers", "Items", "Subtotal", "Service charge", "VAT",
-        "Total", "Paid with", "Paid at", "Guest phone",
+        "Total", "Paid with", "Paid at", "Guest phone", "Refunded",
     ]
     out = []
     for o, label, zone, attendant, methods, paid_at in rows.all():
@@ -162,7 +163,7 @@ async def _orders(db: AsyncSession, vid: str, start: date, end: date):
             sum(i.quantity for i in live),
             _money(o.total_amount), _money(o.service_charge), _money(o.vat_amount),
             _money(o.grand_total), methods or "", _local(paid_at),
-            o.customer_phone or "",
+            o.customer_phone or "", _money(o.amount_refunded),
         ])
     return header, out
 
@@ -215,6 +216,24 @@ async def _payments(db: AsyncSession, vid: str, start: date, end: date):
             p.provider or "", p.provider_ref or "", p.transfer_reference or "",
             staff or "",
         ])
+
+    # Money going back out is a line on the same statement, as a minus, so the
+    # column adds up to what should be there.
+    refunds = await db.execute(
+        select(Refund, Table.label, User.full_name)
+        .outerjoin(Order, Order.id == Refund.order_id)
+        .outerjoin(Table, Table.id == Order.table_id)
+        .outerjoin(User, User.id == Refund.recorded_by)
+        .where(Refund.venue_id == vid, Refund.business_date.between(start, end))
+        .order_by(Refund.business_date, Refund.created_at)
+    )
+    for r, label, staff in refunds.all():
+        out.append([
+            r.business_date.isoformat(), _local(r.created_at), _ref(r.order_id),
+            label or "", _money(-r.amount), r.method, "refund", "", "", "", "",
+            r.reason, staff or "",
+        ])
+    out.sort(key=lambda row: row[0])
     return header, out
 
 
