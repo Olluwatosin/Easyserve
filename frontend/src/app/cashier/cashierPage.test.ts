@@ -12,6 +12,8 @@ const { get, post, channel } = vi.hoisted(() => ({
   channel: { onOrders: () => {} },
 }));
 
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
+vi.mock("react-hot-toast", () => ({ default: toast }));
 vi.mock("@/lib/api", () => ({ api: { get, post } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("@/components/AuthGuard", () => ({
@@ -72,6 +74,7 @@ const cashTick = () => host.querySelector<HTMLInputElement>("input[type=checkbox
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("scrollTo", vi.fn());
   get.mockReset().mockResolvedValue({ data: [table1, table2] });
   post.mockReset().mockResolvedValue({ data: {} });
   host = document.body.appendChild(document.createElement("div"));
@@ -131,6 +134,17 @@ describe("cashier payments", () => {
     expect(button("Confirm").disabled).toBe(true);
   });
 
+  it("starts each table on cash, and names the method on the button", async () => {
+    await click(button("Table 1"));
+    await click(button("Card"));
+    expect(button("Confirm").textContent).toBe(`Confirm card · ${formatNGN(11825)}`);
+
+    await click(button("Table 2"));
+
+    expect(button("Confirm").textContent).toBe(`Confirm cash · ${formatNGN(2000)}`);
+    expect(button("Confirm").disabled).toBe(true);
+  });
+
   it("follows the bill when the table orders more, and asks for the cash again", async () => {
     await click(button("Table 1"));
     await click(cashTick());
@@ -159,5 +173,58 @@ describe("cashier payments", () => {
       amount: 1825,
       cash_confirmed: true,
     });
+  });
+});
+
+describe("on a phone, where a bill fills the screen", () => {
+  const goneBack = () =>
+    act(async () => {
+      await new Promise<void>((resolve) => {
+        window.addEventListener("popstate", () => resolve(), { once: true });
+        window.history.back();
+      });
+    });
+
+  it("names the table whose bill is open", async () => {
+    await click(button("Table 2"));
+    expect(host.querySelector("h1")?.textContent).toBe("Table 2");
+  });
+
+  it("closes the bill, not the page, when Back is pressed", async () => {
+    await click(button("Table 1"));
+    await click(button("Table 2")); // switching is still one step back
+
+    await goneBack();
+
+    expect(host.querySelector("h1")).toBeNull();
+    expect(button("Table 1")).toBeTruthy();
+  });
+
+  it("says why a bill disappeared when somebody else took the payment", async () => {
+    toast.mockReset();
+    await click(button("Table 1"));
+
+    get.mockResolvedValue({ data: [table2] });
+    await act(async () => channel.onOrders());
+
+    expect(toast).toHaveBeenCalledWith("That bill has just been paid or closed", expect.anything());
+    expect(host.querySelector("h1")).toBeNull();
+  });
+
+  it("does not say that about the cashier's own payment", async () => {
+    toast.mockReset();
+    await click(button("Table 1"));
+    await click(cashTick());
+    // The live update can beat the reply to the payment itself.
+    post.mockImplementation(async () => {
+      get.mockResolvedValue({ data: [table2] });
+      channel.onOrders();
+      await Promise.resolve();
+      return { data: {} };
+    });
+    await click(button("Confirm"));
+
+    expect(toast).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Payment Recorded");
   });
 });

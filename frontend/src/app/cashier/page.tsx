@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import AuthGuard from "@/components/AuthGuard";
@@ -10,6 +10,7 @@ import { useVenueChannel } from "@/lib/venueChannel";
 import { needsPayment } from "@/lib/orderStatus";
 import { amountDue } from "@/lib/tableLive";
 import {
+  ChevronLeft,
   CreditCard,
   Banknote,
   Building2,
@@ -72,6 +73,10 @@ function CashierContent() {
   const [processing, setProcessing] = useState(false);
   const [done, setDone] = useState(false);
   const router = useRouter();
+  // Read by callbacks that outlive a render: the live channel and Back button.
+  const openBill = useRef<string | null>(null);
+  const paying = useRef(false);
+  const queueScroll = useRef(0);
 
   // A cashier's queue is not "every unpaid order" — a table still waiting on
   // its food cannot pay yet. Ready first, in the order they became ready.
@@ -79,16 +84,36 @@ function CashierContent() {
   const stillServing = orders.filter((o) => !needsPayment(o.status));
   const totalDue = readyToPay.reduce((sum, o) => sum + amountDue(o), 0);
 
+  function select(id: string | null) {
+    openBill.current = id;
+    setSelectedId(id);
+    setCashTickedFor(null);
+    setReference("");
+    // Never the last guest's method: on a long bill the choice is off screen
+    // while Confirm is not.
+    setMethod("cash");
+  }
+
+  function closeBill() {
+    select(null);
+    if (window.history.state?.cashierBill) window.history.back();
+  }
+
   function loadOrders() {
     api
       .get("/orders")
-      .then((r) =>
-        setOrders(
-          (r.data as Order[]).filter(
-            (o) => o.status !== "paid" && o.status !== "cancelled"
-          )
-        )
-      )
+      .then((r) => {
+        const unpaid = (r.data as Order[]).filter(
+          (o) => o.status !== "paid" && o.status !== "cancelled"
+        );
+        setOrders(unpaid);
+        // Paid online or by a colleague while it was open here. On a phone the
+        // bill is the whole screen, so say why it went.
+        if (openBill.current && !paying.current && !unpaid.some((o) => o.id === openBill.current)) {
+          toast("That bill has just been paid or closed", { icon: "ℹ️" });
+          closeBill();
+        }
+      })
       .catch(() => {});
   }
 
@@ -128,11 +153,30 @@ function CashierContent() {
   const cashKey = selected ? `${selected.id}:${total}` : null;
   const cashConfirmed = cashKey !== null && cashTickedFor === cashKey;
 
-  function select(id: string | null) {
-    setSelectedId(id);
-    setCashTickedFor(null);
-    setReference("");
+  // On a phone only one of the two is on screen.
+  const showingBill = selected !== null || done;
+
+  function openTable(id: string) {
+    if (selectedId === null) {
+      queueScroll.current = window.scrollY;
+      // Gives the phone's Back button something to undo, so it returns to the
+      // tables rather than leaving the page.
+      window.history.pushState({ cashierBill: true }, "");
+    }
+    select(id);
   }
+
+  useEffect(() => {
+    const onBack = () => select(null);
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, []);
+
+  // A bill opens at its top, and closing it returns to the same place in the
+  // queue. On a wide screen the page itself does not scroll, so nothing moves.
+  useLayoutEffect(() => {
+    window.scrollTo(0, showingBill ? 0 : queueScroll.current);
+  }, [showingBill]);
 
   async function processPayment() {
     if (!selected) return;
@@ -145,6 +189,7 @@ function CashierContent() {
       return;
     }
     setProcessing(true);
+    paying.current = true;
     try {
       const endpoint = method === "cash" ? "/payments/cash" : "/payments";
       const body =
@@ -162,7 +207,7 @@ function CashierContent() {
       // Cleared now rather than when the message goes, so a cashier who has
       // already moved on to the next table does not have it closed on them.
       setDone(true);
-      select(null);
+      closeBill();
       loadOrders();
       setTimeout(() => setDone(false), 2400);
     } catch (err: unknown) {
@@ -174,17 +219,18 @@ function CashierContent() {
       loadOrders();
     } finally {
       setProcessing(false);
+      paying.current = false;
     }
   }
 
   return (
     <div
-      className="min-h-screen flex flex-col"
+      className="min-h-dvh md:h-dvh flex flex-col"
       style={{ background: "var(--bg)" }}
     >
       {/* ── Header ── */}
       <header
-        className="flex-shrink-0 border-b px-6 py-4 flex items-center justify-between"
+        className="flex-shrink-0 border-b px-4 md:px-6 py-3 md:py-4 flex items-center justify-between"
         style={{
           background:
             "linear-gradient(180deg, #0A1520 0%, rgba(8,13,20,0.96) 100%)",
@@ -209,7 +255,7 @@ function CashierContent() {
             >
               Cashier Terminal
             </p>
-            <p className="text-xs" style={{ color: "var(--muted)" }}>
+            <p className="text-xs" style={{ color: "var(--text-soft)" }}>
               {user?.full_name}
             </p>
           </div>
@@ -219,26 +265,29 @@ function CashierContent() {
             logout();
             router.replace("/login");
           }}
-          className="p-2 rounded-lg transition-colors"
-          style={{ color: "var(--muted)" }}
+          aria-label="Sign out"
+          className="p-3.5 -mr-2 rounded-lg transition-colors"
+          style={{ color: "var(--text-soft)" }}
           onMouseEnter={(e) => (e.currentTarget.style.color = "#f87171")}
-          onMouseLeave={(e) => (e.currentTarget.style.color = "var(--muted)")}
+          onMouseLeave={(e) => (e.currentTarget.style.color = "var(--text-soft)")}
         >
-          <LogOut size={16} />
+          <LogOut size={18} />
         </button>
       </header>
 
-      <div className="flex flex-1 overflow-hidden">
+      {/* No overflow on a phone: the page scrolls, and the confirm bar can only
+          stick to the bottom of whatever is scrolling. */}
+      <div className="flex flex-1 md:min-h-0 md:overflow-hidden">
 
         {/* ── Left: Order queue ── */}
         <div
-          className="w-[44%] flex-shrink-0 border-r overflow-y-auto p-4 space-y-3"
+          className={`${showingBill ? "hidden md:block" : ""} w-full md:w-[44%] flex-shrink-0 md:border-r md:overflow-y-auto p-4 space-y-3`}
           style={{ borderColor: "#1E2D42" }}
         >
           <div className="flex items-center justify-between mb-1">
             <p
               className="text-xs font-semibold uppercase tracking-widest"
-              style={{ color: "var(--muted)" }}
+              style={{ color: "var(--text-soft)" }}
             >
               Open Tables
             </p>
@@ -264,7 +313,7 @@ function CashierContent() {
               >
                 All clear
               </p>
-              <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>
+              <p className="text-xs mt-1" style={{ color: "var(--text-soft)" }}>
                 No unpaid orders
               </p>
             </div>
@@ -278,7 +327,7 @@ function CashierContent() {
                 <p
                   key={group.label}
                   className="text-xs font-semibold uppercase tracking-widest px-1 pt-2"
-                  style={{ color: "var(--muted)" }}
+                  style={{ color: "var(--text-soft)" }}
                 >
                   {group.label} ({group.rows.length})
                 </p>,
@@ -289,7 +338,7 @@ function CashierContent() {
                 <button
                   key={order.id}
                   onClick={() => {
-                    if (!isSelected) select(order.id);
+                    if (!isSelected) openTable(order.id);
                     setDone(false);
                   }}
                   className="w-full rounded-2xl p-4 text-left transition-all"
@@ -315,7 +364,7 @@ function CashierContent() {
                       </p>
                       <p
                         className="text-xs mt-0.5"
-                        style={{ color: "var(--muted)" }}
+                        style={{ color: "var(--text-soft)" }}
                       >
                         {items.length} item
                         {items.length !== 1 ? "s" : ""} ·{" "}
@@ -335,13 +384,13 @@ function CashierContent() {
                     <p
                       key={item.id}
                       className="text-xs mt-1.5 truncate"
-                      style={{ color: "var(--muted)" }}
+                      style={{ color: "var(--text-soft)" }}
                     >
                       {item.quantity}× {item.name}
                     </p>
                   ))}
                   {items.length > 2 && (
-                    <p className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
+                    <p className="text-xs mt-0.5" style={{ color: "var(--text-soft)" }}>
                       +{items.length - 2} more
                     </p>
                   )}
@@ -355,11 +404,13 @@ function CashierContent() {
         </div>
 
         {/* ── Right: Payment panel ── */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div
+          className={`${showingBill ? "" : "hidden md:block"} flex-1 min-w-0 md:overflow-y-auto px-4 pt-3 md:px-5 md:pt-5`}
+        >
 
           {done ? (
             /* Success state */
-            <div className="flex flex-col items-center justify-center h-full gap-4 animate-fade-in">
+            <div className="flex flex-col items-center justify-center text-center min-h-[70dvh] md:min-h-0 md:h-full gap-4 animate-fade-in">
               <div
                 className="w-20 h-20 rounded-3xl flex items-center justify-center"
                 style={{
@@ -376,9 +427,12 @@ function CashierContent() {
               >
                 Payment Recorded
               </p>
-              <p className="text-sm" style={{ color: "var(--muted)" }}>
+              <p className="text-sm" style={{ color: "var(--text-soft)" }}>
                 Exit pass generated — customer is good to go
               </p>
+              <button onClick={() => setDone(false)} className="btn-outline md:hidden">
+                Back to tables
+              </button>
             </div>
           ) : !selected ? (
             /* Empty state */
@@ -391,21 +445,37 @@ function CashierContent() {
                   opacity: 0.4,
                 }}
               >
-                <CreditCard size={28} style={{ color: "var(--muted)" }} />
+                <CreditCard size={28} style={{ color: "var(--text-soft)" }} />
               </div>
-              <p className="text-sm" style={{ color: "var(--muted)" }}>
+              <p className="text-sm" style={{ color: "var(--text-soft)" }}>
                 Select an order to process payment
               </p>
             </div>
           ) : (
             /* Payment form */
             <div className="space-y-5 animate-fade-in">
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={closeBill}
+                  aria-label="Back to tables"
+                  className="md:hidden p-3 -ml-3"
+                  style={{ color: "var(--text-soft)" }}
+                >
+                  <ChevronLeft size={24} />
+                </button>
+                <h1
+                  className="font-display text-xl font-bold truncate"
+                  style={{ color: "var(--text)" }}
+                >
+                  {selected.table_label ?? "No table"}
+                </h1>
+              </div>
 
               {/* Order summary */}
               <div>
                 <p
                   className="text-xs font-semibold uppercase tracking-widest mb-3"
-                  style={{ color: "var(--muted)" }}
+                  style={{ color: "var(--text-soft)" }}
                 >
                   Order Summary
                 </p>
@@ -416,7 +486,7 @@ function CashierContent() {
                   {billedItems(selected).map((item, i) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between px-4 py-3 text-sm"
+                      className="flex items-start justify-between gap-3 px-4 py-3 text-sm"
                       style={{
                         borderTop: i > 0 ? "1px solid #1E2D42" : "none",
                       }}
@@ -440,7 +510,7 @@ function CashierContent() {
                       <div
                         key={c.label}
                         className="flex items-center justify-between px-4 py-3 text-sm"
-                        style={{ borderTop: "1px solid #1E2D42", color: "var(--muted)" }}
+                        style={{ borderTop: "1px solid #1E2D42", color: "var(--text-soft)" }}
                       >
                         <span>{c.label}</span>
                         <span>{formatNGN(c.amount)}</span>
@@ -455,7 +525,7 @@ function CashierContent() {
                   >
                     <span
                       className="font-semibold text-sm"
-                      style={{ color: "var(--muted)" }}
+                      style={{ color: "var(--text-soft)" }}
                     >
                       {Number(selected.amount_received) > 0 ? "Left to pay" : "Total"}
                     </span>
@@ -470,7 +540,7 @@ function CashierContent() {
               <div>
                 <p
                   className="text-xs font-semibold uppercase tracking-widest mb-3"
-                  style={{ color: "var(--muted)" }}
+                  style={{ color: "var(--text-soft)" }}
                 >
                   Payment Method
                 </p>
@@ -488,12 +558,12 @@ function CashierContent() {
                             ? `1px solid ${color}50`
                             : "1px solid #1E2D42",
                           boxShadow: active ? `0 0 22px ${color}14` : "none",
-                          color: active ? color : "var(--muted)",
+                          color: active ? color : "var(--text-soft)",
                         }}
                       >
                         <Icon
                           size={18}
-                          style={{ color: active ? color : "var(--muted)" }}
+                          style={{ color: active ? color : "var(--text-soft)" }}
                         />
                         {label}
                       </button>
@@ -506,7 +576,7 @@ function CashierContent() {
                 <div>
                   <label
                     className="block text-xs font-semibold uppercase tracking-widest mb-2"
-                    style={{ color: "var(--muted)" }}
+                    style={{ color: "var(--text-soft)" }}
                   >
                     Reference{" "}
                     {NEEDS_REFERENCE.includes(method) ? (
@@ -528,7 +598,7 @@ function CashierContent() {
                   {NEEDS_REFERENCE.includes(method) && (
                     <p
                       className="text-xs mt-2 leading-relaxed"
-                      style={{ color: "var(--muted)" }}
+                      style={{ color: "var(--text-soft)" }}
                     >
                       Nothing verifies a transfer typed in here, so it goes to the
                       owner&apos;s shift report to be matched against the bank
@@ -539,6 +609,11 @@ function CashierContent() {
                 </div>
               )}
 
+              {/* Stays in reach however long the bill is. */}
+              <div
+                className="sticky bottom-0 -mx-4 md:-mx-5 px-4 md:px-5 pt-3 pb-4 space-y-3 border-t"
+                style={{ background: "var(--bg)", borderColor: "#1E2D42" }}
+              >
               {method === "cash" && (
                 <label
                   className="flex items-center gap-3 cursor-pointer py-3.5 px-4 rounded-xl"
@@ -551,7 +626,7 @@ function CashierContent() {
                     type="checkbox"
                     checked={cashConfirmed}
                     onChange={(e) => setCashTickedFor(e.target.checked ? cashKey : null)}
-                    className="w-4 h-4 rounded accent-teal"
+                    className="w-5 h-5 rounded accent-teal flex-shrink-0"
                   />
                   <span className="text-sm" style={{ color: "var(--text-soft)" }}>
                     Cash received —{" "}
@@ -567,16 +642,16 @@ function CashierContent() {
                 disabled={processing || (method === "cash" && !cashConfirmed)}
                 className="btn-teal w-full py-4 text-base"
               >
-                {processing ? "Processing…" : `Confirm · ${formatNGN(total)}`}
+                {processing ? "Processing…" : `Confirm ${METHODS.find((m) => m.id === method)?.label.toLowerCase()} · ${formatNGN(total)}`}
               </button>
-
               <button
-                onClick={() => select(null)}
-                className="w-full text-sm py-2"
-                style={{ color: "var(--muted)" }}
+                onClick={closeBill}
+                className="hidden md:block w-full text-sm py-2"
+                style={{ color: "var(--text-soft)" }}
               >
                 Cancel
               </button>
+              </div>
             </div>
           )}
         </div>
