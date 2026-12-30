@@ -29,10 +29,12 @@ async def record_payment(db: AsyncSession, req: PaymentCreate, cashier_id: str, 
     if order.status == "paid":
         raise HTTPException(status_code=400, detail="Order already paid")
 
-    # Amount must cover the grand total incl. service charge and VAT
-    # (split payments carry their own breakdown).
+    # Amount must cover the grand total incl. service charge and VAT. That holds
+    # for a split bill too: recording a payment settles the whole order and lets
+    # the table out, so `amount` is what everyone paid together and `split_data`
+    # only says who paid what. Splits used to skip this, and N1 closed any bill.
     amount_due = order.grand_total
-    if not req.is_split and float(req.amount) < amount_due:
+    if float(req.amount) < amount_due:
         raise HTTPException(
             status_code=400,
             detail=f"Amount {req.amount} is less than the amount due {amount_due}",

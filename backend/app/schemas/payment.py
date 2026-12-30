@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 
 # Methods where the cashier is asserting money arrived somewhere they cannot
@@ -10,7 +10,8 @@ UNVERIFIABLE_METHODS = {"transfer", "mobile_wallet"}
 
 class PaymentCreate(BaseModel):
     order_id: str
-    amount: float
+    # NaN is not less than anything, so it would pass every amount check.
+    amount: float = Field(allow_inf_nan=False)
     method: Literal["cash", "transfer", "pos", "card", "mobile_wallet"]
     is_split: bool = False
     split_data: dict | None = None
@@ -31,7 +32,7 @@ class PaymentCreate(BaseModel):
 
 class CashPaymentCreate(BaseModel):
     order_id: str
-    amount: float
+    amount: float = Field(allow_inf_nan=False)
     cash_confirmed: bool  # cashier must physically tick this
 
     def model_post_init(self, __context):
