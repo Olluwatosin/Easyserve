@@ -80,6 +80,22 @@ async def place_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -
     )
     by_id = {m.id: m for m in found.scalars().all()}
 
+    # The menu hides what has been taken off sale, but a guest's page may have
+    # been open since before that happened. Refuse the round and name the items,
+    # rather than drop them quietly or sell something the bar has run out of.
+    off_sale = [
+        by_id[i].name for i in dict.fromkeys(wanted) if i in by_id and not by_id[i].is_available
+    ]
+    if off_sale:
+        several = len(off_sale) > 1
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{', '.join(off_sale)} {'are' if several else 'is'} not available right now. "
+                f"Please remove {'them' if several else 'it'} and send the order again."
+            ),
+        )
+
     for inp in req.items:
         item = by_id.get(inp.menu_item_id)
         if not item:
