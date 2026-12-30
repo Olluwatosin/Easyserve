@@ -4,6 +4,8 @@ import { use, useEffect, useState } from "react";
 import { publicApi as api } from "@/lib/publicApi";
 import { useReconnectingWS } from "@/lib/ws";
 import { formatNGN, timeAgo } from "@/lib/utils";
+import { isUnpaid } from "@/lib/orderStatus";
+import { orderTotal } from "@/lib/tableLive";
 import { CheckCircle, Clock, Star, ChevronRight, MessageCircle, Users, CreditCard } from "lucide-react";
 import toast from "react-hot-toast";
 import { EsLogo } from "@/components/EsLogo";
@@ -20,6 +22,10 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 const STATUS_LABEL: Record<string, string> = {
+  open: "Ordered",
+  partially_served: "Part served",
+  fully_served: "Served",
+  cancelled: "Cancelled",
   pending: "Pending",
   preparing: "Preparing",
   ready: "Ready",
@@ -122,8 +128,16 @@ export default function BillPage({
   const serviceCharge = orders.reduce((s, o) => s + Number(o.service_charge ?? 0), 0);
   const vat = orders.reduce((s, o) => s + Number(o.vat_amount ?? 0), 0);
   const total = subtotal + serviceCharge + vat;
-  const allPaid =
-    orders.length > 0 && orders.every((o) => o.status === "paid");
+
+  // What is left, which is the only figure a guest can act on. A round paid for
+  // earlier stays on the page as a record, but asking for it again is how
+  // somebody pays twice. A round with everything voided owes nothing.
+  const unpaid = orders.filter((o) => isUnpaid(o.status) && orderTotal(o) > 0);
+  const due = unpaid.reduce((s, o) => s + orderTotal(o), 0);
+  const paid = orders
+    .filter((o) => o.status === "paid")
+    .reduce((s, o) => s + orderTotal(o), 0);
+  const allPaid = unpaid.length === 0 && orders.some((o) => o.status === "paid");
 
   /** Paying and being served are different things, and a guest can do the first
       long before the second. Saying "settled" over a drink that has not been
@@ -132,16 +146,17 @@ export default function BillPage({
   const stillComing = orders.some((o) =>
     o.items.some((i) => ["pending", "preparing", "ready"].includes(i.status)),
   );
-  const unpaidOrder = orders.find((o) => o.status !== "paid");
+  // Online payment settles one round at a time.
+  const nextToPay = unpaid[0];
 
   async function payOnline() {
-    if (!unpaidOrder) return;
+    if (!nextToPay) return;
     setPaying(true);
     try {
       const { data } = await api.post(`/customer/pay/${session_token}`, {
-        order_id: unpaidOrder.id,
+        order_id: nextToPay.id,
       });
-      window.location.href = data.authorization_url;
+      window.location.assign(data.authorization_url);
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { detail?: string } } })?.response?.data
@@ -153,13 +168,19 @@ export default function BillPage({
 
   function whatsAppReceipt() {
     const lines = orders.flatMap((o) =>
-      o.items.map((i) => `${i.quantity}x ${i.name} — ${formatNGN(i.price * i.quantity)}`)
+      o.items
+        .filter((i) => i.status !== "cancelled")
+        .map((i) => `${i.quantity}x ${i.name} — ${formatNGN(i.price * i.quantity)}`)
     );
     const text = encodeURIComponent(
       `🧾 My bill\n${lines.join("\n")}\n\nSubtotal: ${formatNGN(subtotal)}` +
         (serviceCharge > 0 ? `\nService: ${formatNGN(serviceCharge)}` : "") +
         (vat > 0 ? `\nVAT: ${formatNGN(vat)}` : "") +
-        `\nTotal: ${formatNGN(total)}\n\nvia EasyServe`
+        `\nTotal: ${formatNGN(total)}` +
+        (paid > 0 && due > 0
+          ? `\nAlready paid: ${formatNGN(paid)}\nLeft to pay: ${formatNGN(due)}`
+          : "") +
+        `\n\nvia EasyServe`
     );
     window.open(`https://wa.me/?text=${text}`, "_blank");
   }
@@ -304,7 +325,15 @@ export default function BillPage({
                     >
                       {STATUS_LABEL[item.status] ?? item.status}
                     </span>
-                    <span className="font-medium" style={{ color: "var(--text)" }}>
+                    {/* Struck through when voided: it is not in the total. */}
+                    <span
+                      className="font-medium"
+                      style={
+                        item.status === "cancelled"
+                          ? { color: "var(--muted)", textDecoration: "line-through" }
+                          : { color: "var(--text)" }
+                      }
+                    >
                       {formatNGN(item.price * item.quantity)}
                     </span>
                   </div>
@@ -340,22 +369,34 @@ export default function BillPage({
                 <span style={{ color: "var(--text-soft)" }}>{formatNGN(vat)}</span>
               </div>
             )}
+            {paid > 0 && due > 0 && (
+              <>
+                <div className="flex items-center justify-between text-sm">
+                  <span style={{ color: "var(--muted)" }}>Total</span>
+                  <span style={{ color: "var(--text-soft)" }}>{formatNGN(total)}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span style={{ color: "var(--muted)" }}>Already paid</span>
+                  <span style={{ color: "var(--teal)" }}>−{formatNGN(paid)}</span>
+                </div>
+              </>
+            )}
             <div
               className="flex items-center justify-between pt-2"
               style={{ borderTop: "1px solid rgba(0,212,180,0.15)" }}
             >
               <span className="font-semibold text-sm" style={{ color: "var(--muted)" }}>
-                Total
+                {allPaid ? "Total paid" : paid > 0 ? "Left to pay" : "Total"}
               </span>
               <span className="font-display text-3xl font-bold gradient-text">
-                {formatNGN(total)}
+                {formatNGN(allPaid ? paid : due)}
               </span>
             </div>
           </div>
         )}
 
         {/* ── Split between friends ── */}
-        {orders.length > 0 && !allPaid && (
+        {due > 0 && (
           <div
             className="rounded-2xl px-5 py-4"
             style={{ background: "#111827", border: "1px solid #1E2D42" }}
@@ -389,14 +430,14 @@ export default function BillPage({
             </div>
             {splitBy > 1 && (
               <p className="text-sm mt-3 text-center" style={{ color: "var(--teal)" }}>
-                {formatNGN(Math.ceil(total / splitBy))} each
+                {formatNGN(Math.ceil(due / splitBy))} each
               </p>
             )}
           </div>
         )}
 
         {/* ── Payment actions ── */}
-        {!allPaid && orders.length > 0 && (
+        {due > 0 && (
           <div className="space-y-3">
             {/* Only offered when the venue can actually take it. A button that
                 answers with an error teaches the guest the system is broken,
@@ -404,12 +445,19 @@ export default function BillPage({
             {canPayOnline && (
               <button
                 onClick={payOnline}
-                disabled={paying || !unpaidOrder}
+                disabled={paying}
                 className="btn-teal w-full flex items-center justify-center gap-2"
               >
                 <CreditCard size={16} />
-                {paying ? "Opening secure checkout…" : "Pay Online — Transfer / Card / USSD"}
+                {paying ? "Opening secure checkout…" : `Pay ${formatNGN(orderTotal(nextToPay))} online`}
               </button>
+            )}
+            {canPayOnline && (
+              <p className="text-xs text-center" style={{ color: "var(--text-soft)" }}>
+                Transfer, card or USSD.
+                {unpaid.length > 1 &&
+                  ` You have ${unpaid.length} rounds to pay, and online payment takes them one at a time.`}
+              </p>
             )}
 
             {/* Said on the screen rather than in a briefing document. A tester
