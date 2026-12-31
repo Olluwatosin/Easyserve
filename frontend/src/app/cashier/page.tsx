@@ -5,7 +5,8 @@ import { api } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import AuthGuard from "@/components/AuthGuard";
 import ExpiredPasses from "@/components/ExpiredPasses";
-import { formatNGN, timeAgo } from "@/lib/utils";
+import { formatNGN, formatTime, timeAgo } from "@/lib/utils";
+import { combine, groupBills, type BillableOrder } from "@/lib/bills";
 import { useVenueChannel } from "@/lib/venueChannel";
 import { needsPayment } from "@/lib/orderStatus";
 import { amountDue } from "@/lib/tableLive";
@@ -21,24 +22,7 @@ import {
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
 
-interface Order {
-  total_amount: number;
-  service_charge: number;
-  vat_amount: number;
-  grand_total: number;
-  amount_received?: number;
-  id: string;
-  status: string;
-  table_label: string | null;
-  items: Array<{
-    id: string;
-    name: string;
-    quantity: number;
-    price: number;
-    status: string;
-  }>;
-  created_at: string;
-}
+type Order = BillableOrder;
 
 /** What the guest is paying for. Voided lines stay on the order for the audit
  *  trail, but they are off the bill. */
@@ -66,6 +50,8 @@ function CashierContent() {
   const { user, logout } = useAuthStore();
   const [orders, setOrders] = useState<Order[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Orders on the open bill that this payment is not for.
+  const [leftOut, setLeftOut] = useState<string[]>([]);
   const [method, setMethod] = useState<PayMethod>("cash");
   // Which bill, at which amount, the cashier ticked "cash received" for.
   const [cashTickedFor, setCashTickedFor] = useState<string | null>(null);
@@ -75,18 +61,22 @@ function CashierContent() {
   const router = useRouter();
   // Read by callbacks that outlive a render: the live channel and Back button.
   const openBill = useRef<string | null>(null);
+  const openOrders = useRef<string[]>([]);
   const paying = useRef(false);
   const queueScroll = useRef(0);
 
   // A cashier's queue is not "every unpaid order" — a table still waiting on
   // its food cannot pay yet. Ready first, in the order they became ready.
-  const readyToPay = orders.filter((o) => needsPayment(o.status));
-  const stillServing = orders.filter((o) => !needsPayment(o.status));
+  const bills = groupBills(orders);
+  const readyToPay = bills.filter((o) => needsPayment(o.status));
+  const stillServing = bills.filter((o) => !needsPayment(o.status));
   const totalDue = readyToPay.reduce((sum, o) => sum + amountDue(o), 0);
 
   function select(id: string | null) {
     openBill.current = id;
+    openOrders.current = bills.find((b) => b.id === id)?.orders.map((o) => o.id) ?? [];
     setSelectedId(id);
+    setLeftOut([]);
     setCashTickedFor(null);
     setReference("");
     // Never the last guest's method: on a long bill the choice is off screen
@@ -109,9 +99,20 @@ function CashierContent() {
         setOrders(unpaid);
         // Paid online or by a colleague while it was open here. On a phone the
         // bill is the whole screen, so say why it went.
-        if (openBill.current && !paying.current && !unpaid.some((o) => o.id === openBill.current)) {
-          toast("That bill has just been paid or closed", { icon: "ℹ️" });
-          closeBill();
+        if (openBill.current && !paying.current) {
+          const now = groupBills(unpaid);
+          const bill =
+            now.find((b) => b.id === openBill.current) ??
+            // Two bills put together keep one id, which may not be this one.
+            now.find((b) => b.orders.some((o) => openOrders.current.includes(o.id)));
+          if (bill) {
+            openBill.current = bill.id;
+            openOrders.current = bill.orders.map((o) => o.id);
+            setSelectedId(bill.id);
+          } else {
+            toast("That bill has just been paid or closed", { icon: "ℹ️" });
+            closeBill();
+          }
         }
       })
       .catch(() => {});
@@ -141,7 +142,9 @@ function CashierContent() {
   // Looked up rather than kept as a copy: a table can add a round or have a
   // drink voided while its bill is on screen, and the cashier has to be asking
   // for what is owed now.
-  const selected = orders.find((o) => o.id === selectedId) ?? null;
+  const bill = bills.find((b) => b.id === selectedId) ?? null;
+  const chosen = bill?.orders.filter((o) => !leftOut.includes(o.id)) ?? [];
+  const selected = bill && combine(bill.id, chosen);
 
   // The server's figure, never one added up here from the items. It includes
   // service charge and VAT, leaves out voided lines, takes off anything already
@@ -150,7 +153,7 @@ function CashierContent() {
 
   // Tied to the bill and the amount, so ticking it for one table cannot carry
   // over to the next, or to a total that has since changed.
-  const cashKey = selected ? `${selected.id}:${total}` : null;
+  const cashKey = selected ? `${chosen.map((o) => o.id).join()}:${total}` : null;
   const cashConfirmed = cashKey !== null && cashTickedFor === cashKey;
 
   // On a phone only one of the two is on screen.
@@ -179,7 +182,7 @@ function CashierContent() {
   }, [showingBill]);
 
   async function processPayment() {
-    if (!selected) return;
+    if (!selected || chosen.length === 0) return;
     if (method === "cash" && !cashConfirmed) {
       toast.error("Confirm cash received first");
       return;
@@ -192,11 +195,13 @@ function CashierContent() {
     paying.current = true;
     try {
       const endpoint = method === "cash" ? "/payments/cash" : "/payments";
+      const paidFor =
+        chosen.length === 1 ? { order_id: chosen[0].id } : { order_ids: chosen.map((o) => o.id) };
       const body =
         method === "cash"
-          ? { order_id: selected.id, amount: total, cash_confirmed: true }
+          ? { ...paidFor, amount: total, cash_confirmed: true }
           : {
-              order_id: selected.id,
+              ...paidFor,
               amount: total,
               method,
               // Sent for every non-cash method; the API requires it for the ones
@@ -367,7 +372,8 @@ function CashierContent() {
                         style={{ color: "var(--text-soft)" }}
                       >
                         {items.length} item
-                        {items.length !== 1 ? "s" : ""} ·{" "}
+                        {items.length !== 1 ? "s" : ""}
+                        {order.orders.length > 1 && ` in ${order.orders.length} orders`} ·{" "}
                         {timeAgo(order.created_at)}
                       </p>
                     </div>
@@ -467,7 +473,7 @@ function CashierContent() {
                   className="font-display text-xl font-bold truncate"
                   style={{ color: "var(--text)" }}
                 >
-                  {selected.table_label ?? "No table"}
+                  {bill?.table_label ?? "No table"}
                 </h1>
               </div>
 
@@ -483,22 +489,53 @@ function CashierContent() {
                   className="rounded-2xl overflow-hidden"
                   style={{ background: "#111827", border: "1px solid #1E2D42" }}
                 >
-                  {billedItems(selected).map((item, i) => (
-                    <div
-                      key={item.id}
-                      className="flex items-start justify-between gap-3 px-4 py-3 text-sm"
-                      style={{
-                        borderTop: i > 0 ? "1px solid #1E2D42" : "none",
-                      }}
-                    >
-                      <span style={{ color: "var(--text-soft)" }}>
-                        {item.quantity}× {item.name}
-                      </span>
-                      <span style={{ color: "var(--text)" }}>
-                        {formatNGN(item.price * item.quantity)}
-                      </span>
-                    </div>
-                  ))}
+                  {bill!.orders.map((o, n) => {
+                    const included = !leftOut.includes(o.id);
+                    return (
+                      <div key={o.id} style={{ borderTop: n > 0 ? "1px solid #1E2D42" : "none" }}>
+                        {/* One bill can be several orders, and a guest may pay
+                            for theirs and go. */}
+                        {bill!.orders.length > 1 && (
+                          <label className="flex items-center gap-3 px-4 pt-3 pb-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              data-order={o.id}
+                              checked={included}
+                              onChange={() =>
+                                setLeftOut((ids) =>
+                                  included ? [...ids, o.id] : ids.filter((x) => x !== o.id),
+                                )
+                              }
+                              className="w-5 h-5 accent-teal flex-shrink-0"
+                            />
+                            <span className="flex-1 text-sm font-semibold" style={{ color: "var(--text)" }}>
+                              Order {n + 1}, {formatTime(o.created_at)}
+                              {o.order_source === "walk_in" && ", taken by staff"}
+                            </span>
+                            <span className="text-sm font-semibold" style={{ color: "var(--text)" }}>
+                              {formatNGN(amountDue(o))}
+                            </span>
+                          </label>
+                        )}
+                        {billedItems(o).map((item) => (
+                          <div
+                            key={item.id}
+                            className={`flex items-start justify-between gap-3 px-4 text-sm ${
+                              bill!.orders.length > 1 ? "py-1.5 pl-12 last:pb-3" : "py-3"
+                            }`}
+                            style={{ opacity: included ? 1 : 0.55 }}
+                          >
+                            <span style={{ color: "var(--text-soft)" }}>
+                              {item.quantity}× {item.name}
+                            </span>
+                            <span style={{ color: "var(--text)" }}>
+                              {formatNGN(item.price * item.quantity)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
                   {/* Shown so the lines add up to the total being asked for. */}
                   {[
                     { label: "Service charge", amount: Number(selected.service_charge ?? 0) },
@@ -639,7 +676,7 @@ function CashierContent() {
 
               <button
                 onClick={processPayment}
-                disabled={processing || (method === "cash" && !cashConfirmed)}
+                disabled={processing || chosen.length === 0 || (method === "cash" && !cashConfirmed)}
                 className="btn-teal w-full py-4 text-base"
               >
                 {processing ? "Processing…" : `Confirm ${METHODS.find((m) => m.id === method)?.label.toLowerCase()} · ${formatNGN(total)}`}

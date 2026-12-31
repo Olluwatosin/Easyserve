@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Integer, Date, DateTime, ForeignKey, Numeric, String, func
+from sqlalchemy import Integer, Date, DateTime, ForeignKey, Numeric, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -23,6 +23,15 @@ class Order(Base):
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     session_token: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    # The orders settled together. Several phones at a table can be on one bill:
+    # see bill_service.
+    bill_id: Mapped[str] = mapped_column(
+        String(36),
+        default=lambda: str(uuid.uuid4()),
+        server_default=text("gen_random_uuid()::text"),
+        nullable=False,
+        index=True,
+    )
     # Client-generated id for the attempt, not the order. A phone that queued
     # an order offline may replay it several times before it hears back; every
     # replay carries the same key so the second one returns the first order

@@ -8,11 +8,13 @@ import secrets
 
 from sqlalchemy import or_
 
+from app.models.bill_guest import BillGuest
 from app.models.exit_pass import ExitPass
 from app.models.order import Order
 from app.models.venue import Venue
 from app.schemas.exit_pass import ScanResult
 from app.services.audit_service import log_action
+from app.services.bill_service import notify_bill
 from app.services.ws_manager import manager
 from app.utils.security import generate_exit_pass_token
 from app.utils.venue_time import LAGOS, business_day_start
@@ -77,17 +79,21 @@ async def owed_by_guest(db: AsyncSession, order: Order) -> float:
 
     A pass is issued per order, but it is a person who walks out. A round placed
     after the last one was paid is a separate order with nothing paid on it.
+    Nor does it matter which phone ordered: everybody on the bill is one party.
     """
-    return await _owed(db, order, Order.session_token == order.session_token)
+    return await _owed(
+        db,
+        order,
+        or_(Order.bill_id == order.bill_id, Order.session_token == order.session_token),
+    )
 
 
 async def owed_by_others_at_table(db: AsyncSession, order: Order) -> float:
     """What anybody else at the table still owes tonight.
 
     Kept apart from the guest's own bill because it may truly be somebody
-    else's: friends who scanned and pay separately. It may also be a round this
-    guest asked a waiter for, which carries no link to their phone. The door can
-    ask; the system cannot tell.
+    else's: people who scanned and chose to pay separately, or another party at
+    a shared table. The door can ask; the system cannot tell.
     """
     if order.table_id is None:
         return 0.0
@@ -96,6 +102,7 @@ async def owed_by_others_at_table(db: AsyncSession, order: Order) -> float:
         order,
         Order.table_id == order.table_id,
         Order.business_date == order.business_date,
+        Order.bill_id != order.bill_id,
         Order.session_token != order.session_token,
     )
 
@@ -104,16 +111,22 @@ async def guest_exit_pass(db: AsyncSession, session_token: str) -> tuple[ExitPas
     """The pass to show a guest, and its status as the door would see it.
 
     A visit with several paid rounds has several passes. The one that works is
-    the one worth showing; failing that, the newest.
+    the one worth showing; failing that, the newest. Their own comes first, so
+    friends on one bill each have a pass and can leave at different times; a
+    guest who ordered nothing is shown one of the bill's.
     """
-    result = await db.execute(
-        select(ExitPass)
-        .join(Order, ExitPass.order_id == Order.id)
-        .where(Order.session_token == session_token)
-        .options(selectinload(ExitPass.order))
-        .order_by(ExitPass.created_at.desc())
-    )
-    passes = result.scalars().all()
+    shared = select(BillGuest.bill_id).where(BillGuest.session_token == session_token)
+    for whose in (Order.session_token == session_token, Order.bill_id.in_(shared)):
+        result = await db.execute(
+            select(ExitPass)
+            .join(Order, ExitPass.order_id == Order.id)
+            .where(whose)
+            .options(selectinload(ExitPass.order))
+            .order_by(ExitPass.created_at.desc())
+        )
+        passes = result.scalars().all()
+        if passes:
+            break
     if not passes:
         return None
     ep = next((p for p in passes if p.status == "valid"), passes[0])

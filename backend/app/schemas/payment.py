@@ -8,8 +8,18 @@ from pydantic import BaseModel, Field, model_validator
 UNVERIFIABLE_METHODS = {"transfer", "mobile_wallet"}
 
 
+def _one_or_many(order_id: str | None, order_ids: list[str]) -> list[str]:
+    """The orders a payment is for, however the client spelled it."""
+    found = list(dict.fromkeys(order_ids or ([order_id] if order_id else [])))
+    if not found:
+        raise ValueError("Say which order this pays for")
+    return found
+
+
 class PaymentCreate(BaseModel):
-    order_id: str
+    order_id: str | None = None
+    #: Several orders on one bill, settled by one payment.
+    order_ids: list[str] = Field(default=[], max_length=100)
     # NaN is not less than anything, so it would pass every amount check.
     amount: float = Field(allow_inf_nan=False)
     method: Literal["cash", "transfer", "pos", "card", "mobile_wallet"]
@@ -20,6 +30,7 @@ class PaymentCreate(BaseModel):
 
     @model_validator(mode="after")
     def _reference_required_for_transfers(self) -> "PaymentCreate":
+        self.order_ids = _one_or_many(self.order_id, self.order_ids)
         if self.method in UNVERIFIABLE_METHODS:
             ref = (self.transfer_reference or "").strip()
             if len(ref) < 4:
@@ -31,18 +42,24 @@ class PaymentCreate(BaseModel):
 
 
 class CashPaymentCreate(BaseModel):
-    order_id: str
+    order_id: str | None = None
+    order_ids: list[str] = Field(default=[], max_length=100)
     amount: float = Field(allow_inf_nan=False)
     cash_confirmed: bool  # cashier must physically tick this
 
     def model_post_init(self, __context):
         if not self.cash_confirmed:
             raise ValueError("Cash must be physically confirmed before recording")
+        self.order_ids = _one_or_many(self.order_id, self.order_ids)
 
 
 class InitiateGatewayPayment(BaseModel):
-    order_id: str
+    order_id: str | None = None
+    order_ids: list[str] = Field(default=[], max_length=100)
     email: str | None = None
+
+    def model_post_init(self, __context):
+        self.order_ids = _one_or_many(self.order_id, self.order_ids)
 
 
 class RefundCreate(BaseModel):

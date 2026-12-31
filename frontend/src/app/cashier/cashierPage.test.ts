@@ -176,6 +176,73 @@ describe("cashier payments", () => {
   });
 });
 
+describe("a bill shared by several phones", () => {
+  const ada = { ...table1, bill_id: "b1" };
+  const bayo = {
+    ...table2, id: "o3", bill_id: "b1", table_label: "Table 1", order_source: "walk_in",
+    created_at: new Date(Date.now() + 60_000).toISOString(),
+  };
+  const include = (id: string) => host.querySelector<HTMLInputElement>(`input[data-order=${id}]`)!;
+  const tickCash = () => click([...host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")].at(-1)!);
+  const queueHas = async (...orders: object[]) => {
+    get.mockResolvedValue({ data: orders });
+    await act(async () => channel.onOrders());
+  };
+
+  it("is one row, and one payment settles all of it", async () => {
+    await queueHas(ada, bayo);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.includes("Table 1"))).toHaveLength(1);
+    expect(button("Table 1").textContent).toContain(formatNGN(13825));
+
+    await click(button("Table 1"));
+    await tickCash();
+    await click(button("Confirm"));
+
+    expect(post).toHaveBeenCalledWith("/payments/cash", {
+      order_ids: ["o1", "o3"], amount: 13825, cash_confirmed: true,
+    });
+  });
+
+  it("can take one guest's part, and asks for the cash again", async () => {
+    await queueHas(ada, bayo);
+    await click(button("Table 1"));
+    await tickCash();
+    await click(include("o1"));
+    expect(button("Confirm").disabled).toBe(true);
+    await tickCash();
+    await click(button("Confirm"));
+
+    expect(post).toHaveBeenCalledWith("/payments/cash", {
+      order_id: "o3", amount: 2000, cash_confirmed: true,
+    });
+  });
+
+  it("cannot be confirmed with nothing chosen", async () => {
+    await queueHas(ada, bayo);
+    await click(button("Table 1"));
+    await click(button("Card"));
+    await click(include("o1"));
+    await click(include("o3"));
+    expect(button("Confirm").disabled).toBe(true);
+  });
+
+  it("waits until everything on it has been served", async () => {
+    await queueHas(ada, { ...bayo, status: "open" });
+    expect(host.textContent).toContain("Still being served (1)");
+    expect(host.textContent).not.toContain("Ready to pay");
+  });
+
+  it("stays open when two bills are put together", async () => {
+    toast.mockReset();
+    await queueHas(ada, { ...bayo, bill_id: "b2" });
+    await click(button("Table 1"));
+    await queueHas({ ...ada, bill_id: "b2" }, { ...bayo, bill_id: "b2" });
+
+    expect(toast).not.toHaveBeenCalled();
+    expect(button("Confirm").textContent).toContain(formatNGN(13825));
+  });
+});
+
 describe("on a phone, where a bill fills the screen", () => {
   const goneBack = () =>
     act(async () => {

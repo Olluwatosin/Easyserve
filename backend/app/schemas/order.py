@@ -68,6 +68,8 @@ class OrderResponse(BaseModel):
     table_label: str | None
     assigned_to: str | None
     session_token: str
+    #: Orders with the same one are settled together.
+    bill_id: str
     status: str
     order_source: str
     total_amount: float
@@ -87,6 +89,17 @@ class OrderResponse(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class GuestOrderResponse(OrderResponse):
+    """An order as shown to somebody on its bill, who may not have placed it."""
+    #: "you", "staff" for a round a member of staff took, or "guest".
+    placed_by: Literal["you", "staff", "guest"]
+
+
+class JoinBill(BaseModel):
+    session_token: str = Field(min_length=8, max_length=255)
+    bill_id: str = Field(max_length=36)
 
 
 class ItemStatusUpdate(BaseModel):

@@ -12,6 +12,7 @@ import { EsLogo } from "@/components/EsLogo";
 import { QRCodeSVG } from "qrcode.react";
 import { WS_URL } from "@/lib/env";
 import { OrderTracker } from "@/components/OrderTracker";
+import JoinBill, { type OpenBill } from "@/components/JoinBill";
 
 const STATUS_COLOR: Record<string, string> = {
   pending: "#FF9500",
@@ -35,6 +36,8 @@ const STATUS_LABEL: Record<string, string> = {
 
 interface OrderData {
   id: string;
+  /** Who put it on this bill. Missing from an older API: it was all theirs. */
+  placed_by?: "you" | "staff" | "guest";
   status: string;
   total_amount: number;
   service_charge: number;
@@ -64,6 +67,8 @@ interface ExitPass {
   expires_at: string;
 }
 
+const PLACED_BY = { you: "You ordered", staff: "Taken by staff", guest: "Somebody at your table" };
+
 export default function BillPage({
   params,
 }: {
@@ -81,12 +86,17 @@ export default function BillPage({
   // nobody has to ask a colleague whether real money is about to move.
   const [payMode, setPayMode] = useState<string | null>(null);
   const [splitBy, setSplitBy] = useState(1);
+  const [others, setOthers] = useState<{ qr_token: string | null; bills: OpenBill[] } | null>(null);
 
   function load() {
     api.get(`/customer/orders/${session_token}`).then((r) => setOrders(r.data));
     api
       .get(`/customer/exit-pass/${session_token}`)
       .then((r) => setExitPass(r.data))
+      .catch(() => {});
+    api
+      .get(`/customer/open-bills/${session_token}`)
+      .then((r) => setOthers(r.data))
       .catch(() => {});
   }
 
@@ -109,8 +119,12 @@ export default function BillPage({
     (msg) => {
       // The guest's own item transitions — the whole point of the tracker.
       // Without this the progress would only move on a manual refresh.
-      if (msg.event === "item_status_update") {
+      if (msg.event === "item_status_update" || msg.event === "bill_updated") {
         load();
+      }
+      if (msg.event === "bill_joined") {
+        load();
+        toast("Somebody at your table joined your bill", { icon: "👋" });
       }
       if (msg.event === "refund_recorded") {
         load();
@@ -118,7 +132,7 @@ export default function BillPage({
       }
       if (msg.event === "payment_short") {
         load();
-        toast.error("Your payment did not cover the whole bill. See what is left below.", {
+        toast.error("An online payment did not cover the whole bill. See what is left below.", {
           duration: 10_000,
         });
       }
@@ -161,15 +175,17 @@ export default function BillPage({
   const stillComing = orders.some((o) =>
     o.items.some((i) => ["pending", "preparing", "ready"].includes(i.status)),
   );
-  // Online payment settles one round at a time.
-  const nextToPay = unpaid[0];
+  // Friends on one bill: any of them can pay for all of it, or only their own.
+  const shared = orders.some((o) => (o.placed_by ?? "you") !== "you");
+  const mine = unpaid.filter((o) => (o.placed_by ?? "you") === "you");
+  const mineDue = mine.reduce((s, o) => s + amountDue(o), 0);
 
-  async function payOnline() {
-    if (!nextToPay) return;
+  async function payOnline(which: OrderData[]) {
+    if (which.length === 0) return;
     setPaying(true);
     try {
       const { data } = await api.post(`/customer/pay/${session_token}`, {
-        order_id: nextToPay.id,
+        order_ids: which.map((o) => o.id),
       });
       window.location.assign(data.authorization_url);
     } catch (err: unknown) {
@@ -273,6 +289,15 @@ export default function BillPage({
           </div>
         )}
 
+        {due > 0 && others?.qr_token && (
+          <JoinBill
+            qrToken={others.qr_token}
+            session={session_token}
+            bills={others.bills}
+            onJoined={load}
+          />
+        )}
+
         {/* ── Order items ── */}
         {orders.map((order) => (
           <div
@@ -285,10 +310,10 @@ export default function BillPage({
               style={{ borderBottom: "1px solid #1E2D42" }}
             >
               <span
-                className="text-xs font-semibold uppercase tracking-widest"
-                style={{ color: "var(--muted)" }}
+                className="text-sm font-semibold"
+                style={{ color: "var(--text-soft)" }}
               >
-                Order
+                {shared ? PLACED_BY[order.placed_by ?? "you"] : "Order"}
               </span>
               {/* An order can be paid and not yet made — a guest who settles up
                   front is still waiting for the drink. The pill said only
@@ -483,19 +508,24 @@ export default function BillPage({
                 rather than that this venue takes cash. */}
             {canPayOnline && (
               <button
-                onClick={payOnline}
+                onClick={() => payOnline(unpaid)}
                 disabled={paying}
                 className="btn-teal w-full flex items-center justify-center gap-2"
               >
                 <CreditCard size={16} />
-                {paying ? "Opening secure checkout…" : `Pay ${formatNGN(amountDue(nextToPay))} online`}
+                {paying ? "Opening secure checkout…" : `Pay ${formatNGN(due)} online`}
+              </button>
+            )}
+            {canPayOnline && mine.length > 0 && mine.length < unpaid.length && (
+              <button onClick={() => payOnline(mine)} disabled={paying} className="btn-outline w-full">
+                Pay only my orders, {formatNGN(mineDue)}
               </button>
             )}
             {canPayOnline && (
               <p className="text-xs text-center" style={{ color: "var(--text-soft)" }}>
                 Transfer, card or USSD.
-                {unpaid.length > 1 &&
-                  ` You have ${unpaid.length} rounds to pay, and online payment takes them one at a time.`}
+                {mine.length > 0 && mine.length < unpaid.length &&
+                  " If you pay only for yours, you get your own exit pass and can leave first."}
               </p>
             )}
 

@@ -11,6 +11,7 @@ from app.models.refund import Refund
 from app.schemas.payment import RefundCreate
 from app.services import stock_service
 from app.services.audit_service import log_action
+from app.services.bill_service import notify_bill
 from app.services.ws_manager import manager
 from app.utils.venue_time import business_date
 
@@ -100,7 +101,7 @@ async def record_refund(db: AsyncSession, req: RefundCreate, owner_id: str, venu
             "items": [items[i].name for i in dict.fromkeys(req.item_ids)],
         },
     )
-    session_token = order.session_token
+    bill_id = order.bill_id
     changed = [(i.id, i.item_type) for i in cancelled]
     await db.commit()
     await db.refresh(refund)
@@ -112,7 +113,7 @@ async def record_refund(db: AsyncSession, req: RefundCreate, owner_id: str, venu
             {"item_id": item_id, "order_id": req.order_id, "status": "cancelled", "item_type": item_type},
         )
     await manager.broadcast_staff(venue_id, "refund_recorded", {"order_id": req.order_id})
-    await manager.send_to_customer(
-        session_token, "refund_recorded", {"order_id": req.order_id, "amount": float(refund.amount)}
+    await notify_bill(
+        db, venue_id, bill_id, "refund_recorded", {"order_id": req.order_id, "amount": float(refund.amount)}
     )
     return refund
