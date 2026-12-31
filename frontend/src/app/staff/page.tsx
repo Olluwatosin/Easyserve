@@ -75,7 +75,7 @@ const ITEM_STATUS_COLOR: Record<string, string> = {
   pending: "#FF9500",
   preparing: "#FF9500",
   ready: "#00D4B4",
-  delivered: "#6B7A99",
+  delivered: "#8E9BB5",
 };
 
 
@@ -617,7 +617,7 @@ function StaffContent() {
                   0
                 );
                 const statusColor =
-                  ORDER_STATUS_COLOR[order.status] ?? "#6B7A99";
+                  ORDER_STATUS_COLOR[order.status] ?? "#8E9BB5";
                 const due = amountDue(order);
                 const owing = needsPayment(order.status);
 
@@ -696,7 +696,7 @@ function StaffContent() {
                     <div className="px-4 py-3 space-y-2">
                       {order.items.map((item) => {
                         const itemColor =
-                          ITEM_STATUS_COLOR[item.status] ?? "#6B7A99";
+                          ITEM_STATUS_COLOR[item.status] ?? "#8E9BB5";
                         return (
                           <div key={item.id}>
                             <div className="flex items-center justify-between text-xs">

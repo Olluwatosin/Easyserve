@@ -327,3 +327,19 @@ async def test_the_status_cannot_be_set_to_paid_by_hand(client):
         f"/api/v1/orders/{order['id']}/status", json={"status": "paid"}, headers=owner
     )
     assert r.status_code == 422
+
+
+async def test_a_cancelled_item_is_not_a_best_seller(client):
+    owner, table, gin, lager = await _venue(client)
+    order = (await _order(client, owner, table, [(gin, 1), (lager, 3)])).json()
+    line = next(i for i in order["items"] if i["name"] == "Test Lager")
+    r = await client.patch(
+        f"/api/v1/orders/items/{line['id']}/status",
+        json={"status": "cancelled"},
+        headers=owner,
+    )
+    assert r.status_code == 200, r.text
+
+    tonight = (await client.get("/api/v1/analytics/tonight", headers=owner)).json()
+
+    assert [i["name"] for i in tonight["top_items"]] == ["Test Gin"]

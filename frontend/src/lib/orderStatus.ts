@@ -21,7 +21,7 @@ export const ORDER_STATUS_COLOR: Record<string, string> = {
   // Showing it in the same colour as "all good" is how a table walks out.
   fully_served: "#FFB347",
   paid: "#58C97A",
-  cancelled: "#6B7A99",
+  cancelled: "#8E9BB5",
 };
 
 export const ITEM_STATUS_LABEL: Record<string, string> = {

@@ -42,7 +42,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${syne.variable} ${plusJakarta.variable}`}>
+    <html lang="en" suppressHydrationWarning className={`${syne.variable} ${plusJakarta.variable}`}>
       <body>
         <ServiceWorkerRegistrar />
         <ErrorReporting />

@@ -110,7 +110,12 @@ async def get_tonight_summary(db: AsyncSession, venue_id: str) -> dict:
             func.sum(OrderItem.price * OrderItem.quantity).label("rev"),
         )
         .join(Order, Order.id == OrderItem.order_id)
-        .where(Order.venue_id == venue_id, Order.business_date == tonight)
+        .where(
+            Order.venue_id == venue_id,
+            Order.business_date == tonight,
+            # Cancelled lines stay on the order for the record, but nobody bought them.
+            OrderItem.status != "cancelled",
+        )
         .group_by(OrderItem.name, OrderItem.item_type)
         .order_by(func.sum(OrderItem.price * OrderItem.quantity).desc())
         .limit(5)
@@ -161,7 +166,7 @@ async def get_top_items(db: AsyncSession, venue_id: str) -> list[dict]:
             func.sum(OrderItem.price * OrderItem.quantity).label("total_rev"),
         )
         .join(Order, Order.id == OrderItem.order_id)
-        .where(Order.venue_id == venue_id)
+        .where(Order.venue_id == venue_id, OrderItem.status != "cancelled")
         .group_by(OrderItem.menu_item_id, OrderItem.name, OrderItem.item_type)
         .order_by(func.sum(OrderItem.price * OrderItem.quantity).desc())
         .limit(20)

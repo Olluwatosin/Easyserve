@@ -66,7 +66,7 @@ export default function GlobalError({
             <p
               style={{
                 fontSize: "0.75rem",
-                color: "#6B7A99",
+                color: "#8E9BB5",
                 marginTop: "1.2rem",
                 fontFamily: "ui-monospace, monospace",
               }}

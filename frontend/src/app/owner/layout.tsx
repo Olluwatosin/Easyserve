@@ -226,7 +226,7 @@ function OwnerShell({ children }: { children: React.ReactNode }) {
 
         {/* Content */}
         <main className="flex-1 overflow-y-auto">
-          <div className="p-7 max-w-7xl mx-auto animate-fade-in">{children}</div>
+          <div className="p-4 sm:p-7 max-w-7xl mx-auto animate-fade-in">{children}</div>
         </main>
       </div>
     </div>

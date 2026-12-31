@@ -13,7 +13,7 @@
   --teal-dim: #00A88F;
   --amber: #FF9500;
   --amber-dim: #CC7700;
-  --muted: #6B7A99;
+  --muted: #8E9BB5;
   --border: #1E2D42;
   --text: #E8EDF5;
   --text-soft: #B0BCCC;
@@ -47,7 +47,7 @@ h1, h2, h3, h4, h5, h6 {
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #1E2D42; border-radius: 99px; }
-::-webkit-scrollbar-thumb:hover { background: #6B7A99; }
+::-webkit-scrollbar-thumb:hover { background: #8E9BB5; }
 
 @layer components {
 
@@ -321,4 +321,23 @@ h1, h2, h3, h4, h5, h6 {
   background-color: rgba(15, 25, 35, 0.62);
   backdrop-filter: blur(14px);
   border-color: rgba(120, 160, 180, 0.14);
+}
+
+/* ── Homepage ─────────────────────────────────────────────────────────────────
+ * Hidden for anybody already signed in, who is only passing through "/". */
+.home-wait { display: none; }
+html[data-signed-in] .home { display: none; }
+html[data-signed-in] .home-wait { display: flex; }
+
+/* Till paper, torn along the bottom. */
+.receipt {
+  --tooth: 12px;
+  background: #EEF3F1;
+  color: #0B1A1C;
+  -webkit-mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) + 0.5px) no-repeat,
+    conic-gradient(from -45deg at bottom, #000 90deg, #0000 0) bottom / calc(2 * var(--tooth)) var(--tooth) repeat-x;
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) + 0.5px) no-repeat,
+    conic-gradient(from -45deg at bottom, #000 90deg, #0000 0) bottom / calc(2 * var(--tooth)) var(--tooth) repeat-x;
 }

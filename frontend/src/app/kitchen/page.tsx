@@ -214,7 +214,7 @@ function KitchenContent() {
               <p className="font-display font-semibold" style={{ color: "var(--muted)" }}>
                 Kitchen is clear
               </p>
-              <p className="text-sm mt-1" style={{ color: "var(--muted)", opacity: 0.6 }}>
+              <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
                 No food orders queued
               </p>
             </div>

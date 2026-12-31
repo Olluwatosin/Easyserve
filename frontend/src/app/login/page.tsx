@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/auth";
 import { signInError } from "@/lib/authError";
@@ -109,12 +110,12 @@ export default function LoginPage() {
 
       <div className="relative z-10 min-h-screen flex flex-col px-6 py-10 lg:px-16 lg:py-12">
         {/* Wordmark, now on every size — the split layout used to carry two. */}
-        <div className="flex items-center gap-3 justify-center lg:justify-start">
+        <Link href="/" className="flex items-center gap-3 self-center lg:self-start">
           <EsLogo size={40} variant="glass" />
           <span className="font-display text-xl font-bold text-white">
             EasyServe
           </span>
-        </div>
+        </Link>
 
         <div className="flex-1 flex items-center justify-center lg:justify-start">
           <div className="w-full max-w-[390px] animate-fade-in">
@@ -346,13 +347,13 @@ export default function LoginPage() {
           <p className="font-display text-2xl font-bold text-white leading-tight mb-1.5">
             Where luxury meets service.
           </p>
-          <p className="text-white/45 text-sm max-w-sm">
+          <p className="text-white/75 text-sm max-w-sm">
             The all-in-one hospitality OS for Africa&apos;s finest nightlife venues.
           </p>
           <div className="flex gap-8 mt-5">
             {FEATURES.map(({ label, value }) => (
               <div key={label}>
-                <p className="text-white/35 text-xs uppercase tracking-wide">
+                <p className="text-white/70 text-xs uppercase tracking-wide">
                   {label}
                 </p>
                 <p className="text-teal text-sm font-semibold mt-0.5">{value}</p>

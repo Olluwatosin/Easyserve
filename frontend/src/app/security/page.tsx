@@ -44,7 +44,7 @@ const STATUS_CONFIG: Record<
   },
   used: {
     icon: XCircle,
-    color: "#6B7A99",
+    color: "#8E9BB5",
     bgAccent: "rgba(107,122,153,0.06)",
     label: "ALREADY USED",
     sublabel: "This pass was already scanned",

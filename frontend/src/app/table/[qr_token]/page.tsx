@@ -64,7 +64,7 @@ interface MenuData {
 const TYPE_ACCENT: Record<string, string> = {
   drink: "#00D4B4",
   food: "#FF9500",
-  other: "#6B7A99",
+  other: "#8E9BB5",
 };
 
 // ── Item image component with error fallback ──────────────────────────────────

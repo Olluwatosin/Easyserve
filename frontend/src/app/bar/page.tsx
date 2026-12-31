@@ -35,7 +35,7 @@ const STATUS_COLOR: Record<string, string> = {
   pending: "#FF9500",
   preparing: "#FF9500",
   ready: "#00D4B4",
-  delivered: "#6B7A99",
+  delivered: "#8E9BB5",
 };
 
 function BarContent() {
@@ -268,7 +268,7 @@ function BarContent() {
                   {/* Drink items */}
                   <div className="p-4 space-y-3">
                     {drinkItems.map((item) => {
-                      const statusColor = STATUS_COLOR[item.status] ?? "#6B7A99";
+                      const statusColor = STATUS_COLOR[item.status] ?? "#8E9BB5";
                       return (
                         <div
                           key={item.id}

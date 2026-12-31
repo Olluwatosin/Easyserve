@@ -32,7 +32,7 @@ import {
 /** Validated single-series fill for the dark chart surface. */
 export const SERIES = "#00A88F";
 const GRID = "#1E2D42";
-const AXIS_INK = "#6B7A99";
+const AXIS_INK = "#8E9BB5";
 const SURFACE = "#0F1923";
 
 const axisProps = {

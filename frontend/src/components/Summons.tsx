@@ -108,7 +108,7 @@ export function Summons({
           {data.zone && (
             <p
               className="text-sm font-semibold uppercase tracking-[0.18em] mt-2"
-              style={{ color: ink, opacity: 0.6 }}
+              style={{ color: ink, opacity: 0.8 }}
             >
               {data.zone}
             </p>
@@ -144,7 +144,7 @@ export function Summons({
         <button
           onClick={onDismiss}
           className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2"
-          style={{ color: ink, opacity: 0.6 }}
+          style={{ color: ink, opacity: 0.8 }}
         >
           <X size={14} />
           Not me
