@@ -301,7 +301,7 @@ export default function BillPage({
                 const paidAndWaiting = order.status === "paid" && waiting;
                 const colour = paidAndWaiting
                   ? "#FFB347"
-                  : STATUS_COLOR[order.status] ?? "#6B7A99";
+                  : STATUS_COLOR[order.status] ?? "#8E9BB5";
                 return (
                   <span
                     className="text-xs font-semibold px-2.5 py-0.5 rounded-full"

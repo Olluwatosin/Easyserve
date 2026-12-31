@@ -285,7 +285,7 @@ export default function ReportsPage() {
             </div>
             <p
               className="text-xs italic pl-7"
-              style={{ color: "var(--muted)", opacity: 0.75 }}
+              style={{ color: "var(--muted)" }}
             >
               {note}
             </p>

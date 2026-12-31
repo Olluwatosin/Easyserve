@@ -29,7 +29,7 @@ const config: Config = {
           DEFAULT: "#E8EDF5",
           soft: "#B0BCCC",
         },
-        muted: "#6B7A99",
+        muted: "#8E9BB5",
         border: "#1E2D42",
       },
       fontFamily: {

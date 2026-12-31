@@ -243,7 +243,7 @@ function PinLoginContent() {
 
         {/* Bottom: copyright */}
         <div className="relative z-10">
-          <p className="text-xs" style={{ color: "rgba(107,122,153,0.65)" }}>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>
             © 2024 EasyServe · Hospitality OS
           </p>
         </div>

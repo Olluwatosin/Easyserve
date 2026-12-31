@@ -189,7 +189,7 @@ export default function RegisterPage() {
                     />
                   </svg>
                 </div>
-                <span className="text-white/60 text-sm">{point}</span>
+                <span className="text-white/75 text-sm">{point}</span>
               </div>
             ))}
           </div>
