@@ -26,6 +26,7 @@ from app.services.audit_service import log_action
 from app.services import stock_service
 from app.services.order_service import apply_bill_charges, place_order
 from app.services.routing_service import broadcast_item_ready
+from app.services.bill_service import notify_bill
 from app.services.ws_manager import manager
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -125,6 +126,7 @@ async def place_staff_order(
             client_request_id=req.client_request_id,
             customer_phone=req.customer_phone,
         ),
+        taken_by_staff=True,
     )
 
     # Whoever keyed it in owns it, even on a table with no attendant assigned —
@@ -292,12 +294,13 @@ async def update_item_status(
         "order_item_update",
         {"item_id": item_id, "order_id": order.id, "status": req.status, "item_type": item.item_type},
     )
-    if order.session_token:
-        await manager.send_to_customer(
-            order.session_token,
-            "item_status_update",
-            {"item_id": item_id, "status": req.status},
-        )
+    await notify_bill(
+        db,
+        venue_id,
+        order.bill_id,
+        "item_status_update",
+        {"item_id": item_id, "status": req.status},
+    )
 
     # Fire buzz notification when station marks ready
     if req.status == "ready":
@@ -361,12 +364,14 @@ async def mark_order_served(
         {"item_id": i.id, "order_id": order_id, "status": "delivered", "item_type": i.item_type}
         for i in changed
     ]
-    session_token = order.session_token
+    bill_id = order.bill_id
     await db.commit()
 
     for update in updates:
         await manager.broadcast_staff(current_user.venue_id, "order_item_update", update)
-        await manager.send_to_customer(session_token, "item_status_update", update)
+        await notify_bill(
+            db, current_user.venue_id, bill_id, "item_status_update", update
+        )
 
     reread = await db.execute(_order_query().where(Order.id == order_id))
     return reread.scalar_one()

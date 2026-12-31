@@ -2,11 +2,12 @@ import uuid
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.utils.limiter import limiter
+from app.models.bill_guest import BillGuest
 from app.models.table import Table
 from app.models.menu_category import MenuCategory
 from app.models.menu_item import MenuItem
@@ -15,8 +16,9 @@ from app.models.order_item import OrderItem
 from app.models.venue import Venue
 from app.schemas.alert import AlertCreate, AlertResponse
 from app.schemas.feedback import FeedbackCreate, FeedbackResponse
-from app.schemas.order import OrderResponse, PlaceOrderRequest
+from app.schemas.order import GuestOrderResponse, JoinBill, OrderResponse, PlaceOrderRequest
 from app.schemas.payment import InitiateGatewayPayment
+from app.services import bill_service
 from app.services.alert_service import create_alert
 from app.services.order_service import place_order
 from app.services.promo_service import get_active_promos, apply_promo
@@ -115,12 +117,8 @@ async def get_menu(qr_token: str, session_token: str | None = None, db: AsyncSes
         # for ever — across parties, and eventually across nights. The page uses
         # `settled` to start a clean visit, and the summary to show a single
         # line rather than a receipt on top of the menu.
-        live = await db.execute(
-            select(Order)
-            .where(Order.session_token == session_token, Order.venue_id == venue.id)
-            .options(selectinload(Order.items))
-        )
-        orders = list(live.scalars().all())
+        bill_id = await bill_service.bill_of(db, venue.id, session_token)
+        orders = await bill_service.orders_on_bill(db, venue.id, bill_id) if bill_id else []
         open_orders = [o for o in orders if o.status not in ("paid", "cancelled")]
         response["session"] = {
             "orders": len(orders),
@@ -134,6 +132,11 @@ async def get_menu(qr_token: str, session_token: str | None = None, db: AsyncSes
             # next person to scan this table should start with a clean bill.
             "settled": bool(orders) and not open_orders,
         }
+        # Bills this guest could join: friends who ordered first, or a round a
+        # waiter took before anybody scanned.
+        response["open_bills"] = await bill_service.open_bills(
+            db, venue.id, table.id, besides=bill_id
+        )
 
     return response
 
@@ -149,9 +152,9 @@ async def place_customer_order(
     return await place_order(db, qr_token, req)
 
 
-@router.get("/orders/{session_token}", response_model=list[OrderResponse])
+@router.get("/orders/{session_token}", response_model=list[GuestOrderResponse])
 async def get_bill(session_token: str, db: AsyncSession = Depends(get_db)):
-    """The guest's own orders, with enough timing to track them.
+    """Every order on this guest's bill, with enough timing to track them.
 
     prep_minutes is filled in per item from the venue's settings so the guest
     page needs no second request and no knowledge of how the venue is
@@ -159,13 +162,20 @@ async def get_bill(session_token: str, db: AsyncSession = Depends(get_db)):
     """
     result = await db.execute(
         select(Order)
-        .where(Order.session_token == session_token)
+        .where(
+            or_(
+                Order.session_token == session_token,
+                Order.bill_id.in_(
+                    select(BillGuest.bill_id).where(BillGuest.session_token == session_token)
+                ),
+            )
+        )
         .options(selectinload(Order.items), selectinload(Order.table))
         .order_by(Order.created_at.asc())
     )
     orders = list(result.scalars().all())
     if not orders:
-        return orders
+        return []
 
     venue = (
         await db.execute(select(Venue).where(Venue.id == orders[0].venue_id))
@@ -176,7 +186,51 @@ async def get_bill(session_token: str, db: AsyncSession = Depends(get_db)):
     for order in orders:
         for item in order.items:
             item.prep_minutes = drink_mins if item.item_type == "drink" else food_mins
-    return orders
+
+    shown = []
+    for order in orders:
+        mine = order.session_token == session_token
+        row = OrderResponse.model_validate(order).model_dump()
+        # Sharing a bill is not sharing a phone number, or the token that opens
+        # somebody else's session.
+        if not mine:
+            row.update(session_token="", customer_phone=None)
+        by = "you" if mine else "staff" if order.order_source == "walk_in" else "guest"
+        shown.append({**row, "placed_by": by})
+    return shown
+
+
+@router.get("/open-bills/{session_token}")
+async def other_open_bills(session_token: str, db: AsyncSession = Depends(get_db)):
+    """Bills this guest could still put theirs together with.
+
+    Friends who order at the same moment each start a bill, and find out on this
+    page. Answered for the table of their latest order.
+    """
+    result = await db.execute(
+        select(Order)
+        .where(Order.session_token == session_token)
+        .options(selectinload(Order.table))
+        .order_by(Order.created_at.desc())
+        .limit(1)
+    )
+    last = result.scalar_one_or_none()
+    if last is None or last.table is None:
+        return {"qr_token": None, "bills": []}
+    return {
+        "qr_token": last.table.qr_token,
+        "bills": await bill_service.open_bills(
+            db, last.venue_id, last.table_id, besides=last.bill_id
+        ),
+    }
+
+
+@router.post("/bills/{qr_token}/join", status_code=204)
+@limiter.limit("10/minute")
+async def join_open_bill(
+    request: Request, qr_token: str, req: JoinBill, db: AsyncSession = Depends(get_db)
+):
+    await bill_service.join_bill(db, qr_token, req.session_token, req.bill_id)
 
 
 @router.post("/alerts/{qr_token}", response_model=AlertResponse)
@@ -242,10 +296,10 @@ async def initiate_customer_payment(
     req: InitiateGatewayPayment,
     db: AsyncSession = Depends(get_db),
 ):
-    """Start a Paystack checkout (card / bank transfer / USSD) for an order
-    on this session. The webhook confirms it and issues the exit pass."""
+    """Start a Paystack checkout (card / bank transfer / USSD) for orders
+    on this guest's bill. The webhook confirms it and issues the exit pass."""
     from app.services.payment_service import initiate_gateway_payment
-    return await initiate_gateway_payment(db, session_token, req.order_id, req.email)
+    return await initiate_gateway_payment(db, session_token, req.order_ids, req.email)
 
 
 @router.get("/exit-pass/{session_token}")

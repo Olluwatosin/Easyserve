@@ -9,14 +9,13 @@ from app.models.order import Order
 from app.models.order_item import OrderItem
 from app.models.order_request import OrderRequest
 from app.models.menu_item import MenuItem
-from app.models.table import Table
 from app.models.user import User
 from app.models.venue import Venue
 from app.utils.venue_time import business_date
 from app.schemas.order import PlaceOrderRequest
 from app.services.routing_service import determine_route, route_new_order
 from app.services.promo_service import get_active_promos, apply_promo
-from app.services import stock_service
+from app.services import bill_service, stock_service
 
 
 def apply_bill_charges(order: Order, venue: Venue) -> None:
@@ -50,7 +49,9 @@ async def _order_for_request(db: AsyncSession, client_request_id: str) -> Order 
     return result.scalars().first()
 
 
-async def place_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -> Order:
+async def place_order(
+    db: AsyncSession, qr_token: str, req: PlaceOrderRequest, taken_by_staff: bool = False
+) -> Order:
     # A replayed offline order arrives with the key it was queued under. Return
     # what that key already produced rather than charging the guest twice.
     if req.client_request_id:
@@ -58,7 +59,7 @@ async def place_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -
         if existing is not None:
             return existing
         try:
-            return await _place_new_order(db, qr_token, req)
+            return await _place_new_order(db, qr_token, req, taken_by_staff)
         except IntegrityError:
             # Two copies of one request arrived together and the other was
             # first. Undo this one and answer with what that one produced.
@@ -67,15 +68,15 @@ async def place_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -
             if existing is None:
                 raise
             return existing
-    return await _place_new_order(db, qr_token, req)
+    return await _place_new_order(db, qr_token, req, taken_by_staff)
 
 
-async def _place_new_order(db: AsyncSession, qr_token: str, req: PlaceOrderRequest) -> Order:
-    # Resolve table
-    result = await db.execute(
-        select(Table).where(Table.qr_token == qr_token, Table.is_active == True)
-    )
-    table = result.scalar_one_or_none()
+async def _place_new_order(
+    db: AsyncSession, qr_token: str, req: PlaceOrderRequest, taken_by_staff: bool
+) -> Order:
+    # Held until this order is saved, so a friend joining the bill, or ordering
+    # at the same moment, comes before or after it.
+    table = await bill_service.lock_table(db, qr_token)
     if not table:
         raise HTTPException(status_code=404, detail="Table not found")
 
@@ -150,6 +151,8 @@ async def _place_new_order(db: AsyncSession, qr_token: str, req: PlaceOrderReque
         total += effective_price * inp.quantity
         order_items.append(order_item)
 
+    bill_id = await bill_service.bill_for_new_order(db, table, session_token, taken_by_staff)
+
     # Check for an existing open order on this session (add-to-order)
     existing_order = None
     if req.session_token:
@@ -187,6 +190,7 @@ async def _place_new_order(db: AsyncSession, qr_token: str, req: PlaceOrderReque
             table_id=table.id,
             assigned_to=table.assigned_attendant_id,
             session_token=session_token,
+            bill_id=bill_id,
             order_source=req.order_source,
             business_date=business_date(),
             client_request_id=req.client_request_id,
@@ -213,6 +217,9 @@ async def _place_new_order(db: AsyncSession, qr_token: str, req: PlaceOrderReque
         order = result.scalar_one()
 
     await route_new_order(venue_id, order, table.label, attendant_name)
+    await bill_service.notify_bill(
+        db, venue_id, order.bill_id, "bill_updated", {}, besides=session_token
+    )
     return order
 
 

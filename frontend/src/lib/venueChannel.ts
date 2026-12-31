@@ -55,6 +55,7 @@ export const INVALIDATES = {
     "payment_recorded",
     "payment_short",
     "refund_recorded",
+    "bill_changed",
   ],
   /** Guest calls for staff and their escalation. */
   alerts: [

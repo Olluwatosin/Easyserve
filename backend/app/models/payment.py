@@ -43,6 +43,9 @@ class Payment(Base):
     # Bank narration / session ID the guest showed for a manual transfer. The
     # thing the owner reconciles against their statement.
     transfer_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Shared by the rows of one payment that settled several orders. Money is
+    # still recorded per order, so refunds and reports need not know.
+    batch_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     provider: Mapped[str | None] = mapped_column(String(20), nullable=True)
     provider_ref: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(

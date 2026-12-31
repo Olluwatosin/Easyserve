@@ -11,6 +11,7 @@ import toast from "react-hot-toast";
 
 import { newRequestId } from "@/lib/offline";
 import { OfflineBanner, useOffline } from "@/lib/useOffline";
+import JoinBill, { type OpenBill } from "@/components/JoinBill";
 import { WS_URL } from "@/lib/env";
 import { useRouter } from "next/navigation";
 
@@ -55,6 +56,7 @@ interface MenuData {
   categories: Category[];
   suggestions?: Suggestion[];
   session?: VisitSummary;
+  open_bills?: OpenBill[];
   active_promos: unknown[];
 }
 
@@ -273,6 +275,7 @@ export default function CustomerMenuPage({
       ws.onmessage = (e) => {
         try {
           const msg = JSON.parse(e.data);
+          if (msg.event === "bill_joined" || msg.event === "bill_updated") refreshVisit();
           if (msg.event === "alert_acknowledged" && msg.data?.message) {
             setAlertStatus(msg.data.message);
             toast.success(msg.data.message, { duration: 8000 });
@@ -293,6 +296,16 @@ export default function CustomerMenuPage({
   }, []);
   const { cart, addToCart, updateQuantity, clearCart } = useOrderStore();
   const router = useRouter();
+
+  /** What is on the bill and who else is here, without disturbing the menu. */
+  function refreshVisit() {
+    api
+      .get(`/customer/menu/${qr_token}?session_token=${session}`)
+      .then((r) =>
+        setMenu((m) => m && { ...m, session: r.data.session, open_bills: r.data.open_bills }),
+      )
+      .catch(() => {});
+  }
 
   useEffect(() => {
     if (!session) return;
@@ -421,6 +434,9 @@ export default function CustomerMenuPage({
       setOrderSent(true);
       if (queued) {
         toast.success("Saved — it will send when the network returns", { duration: 5000 });
+      } else {
+        // A friend may have started a bill since this menu was opened.
+        refreshVisit();
       }
     } catch {
       toast.error("Failed to place order");
@@ -593,6 +609,17 @@ export default function CustomerMenuPage({
         </div>
       </div>
 
+      {menu.open_bills && menu.open_bills.length > 0 && (
+        <div className="px-4 pt-4">
+          <JoinBill
+            qrToken={qr_token}
+            session={session}
+            bills={menu.open_bills}
+            onJoined={refreshVisit}
+          />
+        </div>
+      )}
+
       {/* ── What this visit has run up already ──
           One line, not a receipt. The rounds already placed are real and a
           guest should be able to see what they are into, but reprinting them
@@ -609,7 +636,7 @@ export default function CustomerMenuPage({
           }}
         >
           <Receipt size={14} style={{ color: "var(--muted)", flexShrink: 0 }} />
-          <span className="font-medium">Earlier this visit</span>
+          <span className="font-medium">On your bill</span>
           <span style={{ color: "var(--muted)" }}>
             {menu.session.items} item{menu.session.items === 1 ? "" : "s"}
           </span>

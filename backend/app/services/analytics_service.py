@@ -299,7 +299,8 @@ async def get_shift_report(db: AsyncSession, venue_id: str) -> dict:
             Payment.recorded_by,
             User.full_name,
             Payment.method,
-            func.count(Payment.id).label("cnt"),
+            # One payment can settle several orders.
+            func.count(func.distinct(func.coalesce(Payment.batch_id, Payment.id))).label("cnt"),
             func.sum(Payment.amount).label("total"),
         )
         .outerjoin(User, User.id == Payment.recorded_by)
@@ -363,9 +364,16 @@ async def get_shift_report(db: AsyncSession, venue_id: str) -> dict:
         .order_by(Payment.created_at.desc())
     )
     unverified = []
+    by_batch: dict[str, dict] = {}
     unverified_value = 0.0
     for pay, cashier_name, _order, table_label in unver_res.all():
         unverified_value = round(unverified_value + float(pay.amount), 2)
+        # One transfer that paid for several orders is one line on the bank
+        # statement, so it is one line here.
+        if pay.batch_id in by_batch:
+            row = by_batch[pay.batch_id]
+            row["amount"] = round(row["amount"] + float(pay.amount), 2)
+            continue
         unverified.append({
             "payment_id": pay.id,
             "order_id": pay.order_id,
@@ -376,6 +384,8 @@ async def get_shift_report(db: AsyncSession, venue_id: str) -> dict:
             "amount": float(pay.amount),
             "reference": pay.transfer_reference,
         })
+        if pay.batch_id:
+            by_batch[pay.batch_id] = unverified[-1]
 
     # Money that went back out tonight. Listed rather than taken off a cashier's
     # figure: they did take it, and the owner is who returned it.

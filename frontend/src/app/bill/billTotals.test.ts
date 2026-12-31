@@ -79,7 +79,7 @@ describe("what a guest is asked to pay", () => {
     expect(text()).toContain(`${formatNGN(1100)} each`);
 
     await act(async () => button(`Pay ${formatNGN(2200)} online`)!.click());
-    expect(post).toHaveBeenCalledWith("/customer/pay/s1", { order_id: "2" });
+    expect(post).toHaveBeenCalledWith("/customer/pay/s1", { order_ids: ["2"] });
   });
 
   it("shows a plain total when nothing has been paid", async () => {
@@ -89,12 +89,13 @@ describe("what a guest is asked to pay", () => {
     expect(text()).not.toContain("Already paid");
   });
 
-  it("says so when online payment covers only one of the unpaid rounds", async () => {
+  it("pays every unpaid round online at once", async () => {
     await open([round("1", "fully_served", 5000), round("2", "open", 2000)]);
 
     expect(text()).toContain(`Total${formatNGN(7700)}`);
-    expect(button(`Pay ${formatNGN(5500)} online`)).toBeTruthy();
-    expect(text()).toContain("You have 2 rounds to pay");
+    await act(async () => button(`Pay ${formatNGN(7700)} online`)!.click());
+    expect(post).toHaveBeenCalledWith("/customer/pay/s1", { order_ids: ["1", "2"] });
+    expect(button("Pay only my orders")).toBeUndefined(); // They are all theirs.
   });
 
   it("asks for nothing once everything is paid", async () => {
